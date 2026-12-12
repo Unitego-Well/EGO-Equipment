@@ -25,6 +25,29 @@ class EquipmentTest {
 	}
 
 	@Test
+	void armorPieceTotalsMatchWholeSuitAndAllLegacyIdsResolve() {
+		var items = BuiltInRegistries.ITEM;
+		assertEquals(189, items.stream().filter(ArmorSuits.Piece.class::isInstance).count());
+		for (var grade : ArmorSuits.Grade.values()) {
+			assertEquals(grade.defense, grade.byPart.values().stream().mapToInt(Integer::intValue).sum());
+		}
+		for (var baseline : new double[]{1, 1.5, 2}) {
+			for (var factor : new double[]{0.2, 0.8, 1, 1.5, 2}) {
+				assertEquals(factor, baseline + ArmorSuits.PARTS.stream()
+						.mapToDouble(type -> ArmorSuits.resistance(type, factor, baseline)).sum(), 1.0e-9);
+			}
+		}
+		for (var suit : items.stream().filter(ArmorSuits.Suit.class::isInstance).toList()) {
+			var key = items.getKey(suit);
+			for (var type : ArmorSuits.PARTS) {
+				var part = key.withPath(path -> path.substring(0, path.length() - 4) + type.getName());
+				assertInstanceOf(ArmorSuits.Piece.class, items.getOptional(part).orElseThrow());
+				assertNotNull(getClass().getResource("/assets/lobecorp/items/" + part.getPath() + ".json"));
+			}
+		}
+	}
+
+	@Test
 	void gearDoesNotRequireGiftOrFacilityRegistrations() {
 		var mods = ModList.get();
 		assertTrue(mods.isLoaded("seed_of_light"));

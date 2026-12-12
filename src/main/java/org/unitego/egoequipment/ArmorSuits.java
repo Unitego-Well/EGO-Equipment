@@ -5,13 +5,20 @@ import com.geckolib.animatable.instance.AnimatableInstanceCache;
 import com.geckolib.animatable.manager.AnimatableManager;
 import com.geckolib.util.GeckoLibUtil;
 import net.minecraft.core.Holder;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.resources.Identifier;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.world.entity.EquipmentSlotGroup;
 import net.minecraft.world.entity.ai.attributes.Attribute;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.ItemAttributeModifiers;
+import net.minecraft.world.item.equipment.ArmorType;
+import net.minecraft.world.item.equipment.EquipmentAssets;
+import net.minecraft.world.item.equipment.Equippable;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent;
 import net.neoforged.neoforge.registries.DeferredItem;
@@ -22,6 +29,7 @@ import top.theillusivec4.curios.api.SlotContext;
 import top.theillusivec4.curios.api.type.capability.ICurioItem;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.unitego.egoequipment.ArmorSuits.Grade.*;
@@ -29,16 +37,20 @@ import static org.unitego.egoequipment.ArmorSuits.Grade.*;
 final class ArmorSuits {
 	private static final DeferredRegister.Items ITEMS = DeferredRegister.createItems("lobecorp");
 	static final Map<DeferredItem<Suit>, Identifier> MODELS = new LinkedHashMap<>();
+	static final List<ArmorType> PARTS = List.of(ArmorType.CHESTPLATE, ArmorType.LEGGINGS, ArmorType.BOOTS);
 
 	enum Grade {
-		ZAYIN(6, 1.5, 0), TETH(13, 3, 0), HE(17, 6, 0.075), WAW(20, 9, 0.15), ALEPH(22, 12, 0.3);
+		ZAYIN(3, 2, 1, 1.5, 0), TETH(6, 5, 2, 3, 0), HE(8, 6, 3, 6, 0.075),
+		WAW(9, 7, 4, 9, 0.15), ALEPH(10, 8, 4, 12, 0.3);
 
 		final double defense;
 		final double toughness;
 		final double knockback;
+		final Map<ArmorType, Integer> byPart;
 
-		Grade(double defense, double toughness, double knockback) {
-			this.defense = defense;
+		Grade(int chest, int legs, int feet, double toughness, double knockback) {
+			byPart = Map.of(ArmorType.CHESTPLATE, chest, ArmorType.LEGGINGS, legs, ArmorType.BOOTS, feet);
+			this.defense = chest + legs + feet;
 			this.toughness = toughness;
 			this.knockback = knockback;
 		}
@@ -121,6 +133,19 @@ final class ArmorSuits {
 	}
 
 	private static DeferredItem<Suit> suit(String name, Grade grade, double physical, double spirit, double erosion, double soul) {
+		for (var part : PARTS) {
+			ITEMS.registerItem(name + "_" + part.getName(), properties -> {
+				var modifiers = ItemAttributeModifiers.builder();
+				addPart(modifiers, part, Attributes.ARMOR, grade.byPart.get(part));
+				addPart(modifiers, part, Attributes.ARMOR_TOUGHNESS, grade.toughness / 3);
+				addPart(modifiers, part, Attributes.KNOCKBACK_RESISTANCE, grade.knockback / 3);
+				addPart(modifiers, part, CombatAttributes.PHYSICAL, resistance(part, physical, 1));
+				addPart(modifiers, part, CombatAttributes.SPIRIT, resistance(part, spirit, 1));
+				addPart(modifiers, part, CombatAttributes.EROSION, resistance(part, erosion, 1.5));
+				addPart(modifiers, part, CombatAttributes.SOUL, resistance(part, soul, 2));
+				return new Piece(properties.attributes(modifiers.build()), part);
+			});
+		}
 		return ITEMS.registerItem(name + "_suit", properties -> {
 			var modifiers = CurioAttributeModifiers.builder();
 			add(modifiers, Attributes.ARMOR, grade.defense);
@@ -132,6 +157,29 @@ final class ArmorSuits {
 			add(modifiers, CombatAttributes.SOUL, soul - 2);
 			return new Suit(properties, modifiers.build());
 		});
+	}
+
+	static double resistance(ArmorType part, double value, double base) {
+		double offset = switch (part) {
+			case CHESTPLATE -> 0.01;
+			case LEGGINGS -> 0;
+			case BOOTS -> -0.01;
+			default -> throw new IllegalArgumentException("Unsupported armor part: " + part);
+		};
+		return (value - base) / 3 + offset;
+	}
+
+	private static void addPart(ItemAttributeModifiers.Builder builder, ArmorType part, Holder<Attribute> attribute, double value) {
+		var id = Identifier.fromNamespaceAndPath("lobecorp", "ego_armor/" + part.getName());
+		builder.add(attribute, new AttributeModifier(id, value, AttributeModifier.Operation.ADD_VALUE), EquipmentSlotGroup.bySlot(part.getSlot()));
+	}
+
+	static final class Piece extends Item {
+		Piece(Properties properties, ArmorType type) {
+			super(properties.stacksTo(1).fireResistant().enchantable(9).setNoCombineRepair()
+					.component(DataComponents.EQUIPPABLE, Equippable.builder(type.getSlot())
+							.setEquipSound(SoundEvents.ARMOR_EQUIP_IRON).setAsset(EquipmentAssets.IRON).build()));
+		}
 	}
 
 	private static void add(CurioAttributeModifiers.Builder builder, Holder<Attribute> attribute, double value) {
@@ -155,7 +203,7 @@ final class ArmorSuits {
 
 		@Override
 		public boolean canEquip(SlotContext context, ItemStack stack) {
-			return context.identifier().equals("ego_curios_suit");
+			return context.identifier().equals("ego_curios_suit") && context.index() == 0 && !context.cosmetic();
 		}
 	}
 }

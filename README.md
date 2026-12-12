@@ -1,6 +1,6 @@
 # EGO-Equipment
 
-Mod ID `ego_equipment`。Minecraft 26.1.2、NeoForge 26.1.2.130、JDK 25。依赖 SeedOfLight 0.1.4（同级源码或 Maven Local）、Curios 15.0.0 和 GeckoLib 5.5.3，不要求 EGO-Curios。`./gradlew classes test` 校验独立注册，开发入口为 `runClient` 和 `runServer`。
+Mod ID `ego_equipment`。Minecraft 26.1.2、NeoForge 26.1.2.130、JDK 25。依赖 SeedOfLight 0.1.5（同级源码或 Maven Local）、Curios 15.0.0 和 GeckoLib 5.5.3，不要求 EGO-Curios。`./gradlew classes test` 校验独立注册，开发入口为 `runClient` 和 `runServer`。
 
 独立模式提供 69 件武器的基础属性、63 套整甲的装备槽与属性，以及 `EquipmentDamageEvent` 伤害扩展点。已安装异想体提供者时通过 `GatherBlueprintsEvent` 提供研发蓝图。没有收容模块时仍能注册物品。
 

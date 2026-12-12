@@ -28,6 +28,7 @@ import net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent;
 import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import net.neoforged.neoforge.registries.DeferredRegister;
 import org.unitego.seedoflight.api.combat.EquipmentDamageEvent;
+import org.unitego.seedoflight.api.combat.EquipmentComponents;
 
 import java.util.function.Consumer;
 
@@ -178,7 +179,8 @@ final class Weapons {
 
 		private void cast(ServerPlayer actor, ItemStack stack) {
 			actor.getCooldowns().addCooldown(stack, cooldown);
-			Skills.cast(actor, stack, skill, EquipmentDamageEvent.apply(actor, stack, damage));
+			float base = damage + stack.getOrDefault(EquipmentComponents.REINFORCEMENT.get(), 0);
+			Skills.cast(actor, stack, skill, EquipmentDamageEvent.apply(actor, stack, base));
 		}
 
 		private static ItemAttributeModifiers modifiers(double damage, double speed, double reach) {

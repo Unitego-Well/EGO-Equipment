@@ -2,14 +2,38 @@ package org.unitego.egoequipment;
 
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
+import net.minecraft.util.RandomSource;
 import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.common.NeoForge;
 import org.junit.jupiter.api.Test;
 import org.unitego.seedoflight.api.containment.GatherBlueprintsEvent;
+import org.unitego.seedoflight.api.containment.WorkRisk.Channel;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class EquipmentTest {
+	@Test void multiHitAndConditionalPlansKeepTheirChannelAndThresholds() {
+		var random = RandomSource.create(11);
+		assertEquals(27F, AttackPattern.GAZE.roll(random, 3, 1).amounts().get(Channel.PHYSICS));
+		assertEquals(5, AttackPattern.JUSTITIA.roll(random, 3, 1).hits());
+		assertEquals(1, AttackPattern.STAR.roll(random, 1, 0.29F).hits());
+		assertEquals(2, AttackPattern.STAR.roll(random, 1, 0.3F).hits());
+		assertEquals(3, AttackPattern.STAR.roll(random, 1, 0.6F).hits());
+		assertEquals(10F, AttackPattern.CRIMSON.roll(random, 10, 0.5F).amounts().get(Channel.PHYSICS));
+		assertEquals(15F, AttackPattern.COBALT.roll(random, 10, 0.5F).amounts().get(Channel.PHYSICS));
+		assertEquals(4, AttackPattern.TWILIGHT.roll(random, 2, 0).amounts().size());
+		assertEquals(0, AttackPattern.TEARS.roll(random, 0, 0).hits());
+		boolean changed = false;
+		for (int trial = 0; trial < 100; trial++) {
+			var plan = AttackPattern.MOONLIGHT.roll(random, 9, 1);
+			if (plan.hits() == 3) {
+				changed = true;
+				assertEquals(21F, plan.amounts().get(Channel.EROSION));
+			} else assertEquals(9F, plan.amounts().get(Channel.SPIRIT));
+		}
+		assertTrue(changed);
+	}
+
 	@Test
 	void activeActionsAreBoundToTheirRegisteredItems() {
 		var items = BuiltInRegistries.ITEM;

@@ -52,15 +52,17 @@ final class Skills {
 	}
 
 	static void cast(ServerPlayer actor, ItemStack source, Action action, float damage) {
-		if (action == GUARD || !actor.isAlive() || actor.isSpectator() || source.isEmpty() || damage <= 0) return;
+		if (action == GUARD || !actor.isAlive() || actor.isSpectator() || !(source.getItem() instanceof Weapons.Weapon weapon)
+				|| weapon.skill != action || damage <= 0) return;
 		var queue = actor.level().getData(FLIGHTS);
 		var origin = actor.getEyePosition();
 		var direction = actor.getLookAngle().normalize();
-		queue.add(new Flight(actor.getUUID(), action, damage, origin, direction));
+		var plan = weapon.pattern.roll(actor, damage);
+		queue.add(new Flight(actor.getUUID(), action, plan.amounts(), origin, direction));
 		if (action == LOVE) {
 			float turn = (float) Math.toRadians(22.5);
-			queue.add(new Flight(actor.getUUID(), action, damage, origin, direction.yRot(turn)));
-			queue.add(new Flight(actor.getUUID(), action, damage, origin, direction.yRot(-turn)));
+			queue.add(new Flight(actor.getUUID(), action, plan.amounts(), origin, direction.yRot(turn)));
+			queue.add(new Flight(actor.getUUID(), action, plan.amounts(), origin, direction.yRot(-turn)));
 		}
 	}
 
@@ -86,9 +88,13 @@ final class Skills {
 		private int remaining;
 
 		Flight(UUID owner, Action action, float damage, Vec3 origin, Vec3 direction) {
+			this(owner, action, Map.of(action.channel, damage), origin, direction);
+		}
+
+		Flight(UUID owner, Action action, Map<Channel, Float> damage, Vec3 origin, Vec3 direction) {
 			this.owner = owner;
 			this.action = action;
-			this.damage = Map.of(action.channel, damage);
+			this.damage = damage;
 			this.start = origin;
 			this.direction = direction;
 			this.remaining = action.range;

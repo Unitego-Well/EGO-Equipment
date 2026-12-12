@@ -4,14 +4,20 @@ import com.geckolib.animatable.client.GeoRenderProvider;
 import com.geckolib.model.GeoModel;
 import com.geckolib.renderer.GeoItemRenderer;
 import com.geckolib.renderer.base.GeoRenderState;
+import net.minecraft.client.Minecraft;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.phys.HitResult;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.ModList;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.InputEvent;
+import net.neoforged.neoforge.client.network.ClientPacketDistributor;
 import org.unitego.seedoflight.api.client.WearableRenderer;
 import top.theillusivec4.curios.api.client.ICurioRenderer;
 
@@ -19,6 +25,32 @@ import java.util.List;
 
 @EventBusSubscriber(modid = "ego_equipment", value = Dist.CLIENT)
 public final class EquipmentRenderers {
+	private static ItemStack held;
+	private static int slot;
+
+	@SubscribeEvent public static void attack(InputEvent.InteractionKeyMappingTriggered event) {
+		if (!event.isAttack() || event.isCanceled() || ModList.get().isLoaded("lobecorp")) return;
+		var game = Minecraft.getInstance();
+		if (game.player == null || game.player.isSpectator() || game.hitResult == null || game.hitResult.getType() == HitResult.Type.BLOCK
+				|| !Combo.handles(game.player.getMainHandItem())) return;
+		event.setCanceled(true);
+		if (held != null) return;
+		held = game.player.getMainHandItem();
+		slot = game.player.getInventory().getSelectedSlot();
+		ClientPacketDistributor.sendToServer(new Combo.Edge(slot, true));
+	}
+
+	@SubscribeEvent public static void release(ClientTickEvent.Post event) {
+		if (held == null) return;
+		var game = Minecraft.getInstance();
+		if (game.player == null || game.player.getMainHandItem() != held || game.player.getInventory().getSelectedSlot() != slot) {
+			held = null;
+		} else if (!game.options.keyAttack.isDown() || game.screen != null) {
+			held = null;
+			ClientPacketDistributor.sendToServer(new Combo.Edge(slot, false));
+		}
+	}
+
 	@SubscribeEvent public static void setup(FMLClientSetupEvent event) {
 		if (ModList.get().isLoaded("lobecorp")) return;
 		event.enqueueWork(() -> ArmorSuits.MODELS.forEach((holder, path) -> {

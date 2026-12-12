@@ -1,0 +1,232 @@
+package org.unitego.egoequipment;
+
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.codec.ByteBufCodecs;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.attachment.AttachmentType;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
+import net.neoforged.neoforge.event.tick.PlayerTickEvent;
+import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
+import net.neoforged.neoforge.registries.DeferredHolder;
+import net.neoforged.neoforge.registries.DeferredRegister;
+import net.neoforged.neoforge.registries.NeoForgeRegistries;
+import org.unitego.lobecorp.world.entity.combat.CombatData;
+import org.unitego.seedoflight.api.combat.EquipmentComponents;
+import org.unitego.seedoflight.api.combat.EquipmentDamageEvent;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
+
+final class Combo {
+	private static final DeferredRegister<AttachmentType<?>> TYPES = DeferredRegister.create(NeoForgeRegistries.Keys.ATTACHMENT_TYPES, "ego_equipment");
+	private static final DeferredHolder<AttachmentType<?>, AttachmentType<Combo>> STATE = TYPES.register("combo", () -> AttachmentType.builder(Combo::new).build());
+	private final Map<UUID, Contact> struck = new HashMap<>();
+	private ItemStack source;
+	private ServerLevel level;
+	private int slot;
+	private long pressed = -1;
+	private long lastPress = -1;
+	private long started;
+	private long guardUntil;
+	private boolean counter;
+	private Motion motion;
+	private Motion buffered;
+	private boolean fired;
+	private float yaw;
+	private float pitch;
+	private float amount;
+	private double rate;
+
+	record Edge(int slot, boolean press) implements CustomPacketPayload {
+		static final Type<Edge> TYPE = new Type<>(Identifier.parse("ego_equipment:combo"));
+		static final StreamCodec<RegistryFriendlyByteBuf, Edge> CODEC = StreamCodec.composite(
+				ByteBufCodecs.VAR_INT, Edge::slot, ByteBufCodecs.BOOL, Edge::press, Edge::new);
+		@Override public Type<Edge> type() { return TYPE; }
+	}
+
+	enum Motion {
+		LIGHT(6, 9, 10, 1), SECOND(6, 10, 10, 1), THIRD(5, 10, 10, 1), HEAVY(1, 3, 6, 2),
+		PUSH(0, 1, 7, 0.25F), COUNTER(7, 10, 10, 2.5F), FOLLOW(10, 15, 15, 1),
+		STAFF(11, 14, 16, 1), RETURN(5, 12, 21, 1), SPECIAL(29 / 2.4, 60 / 2.4, 180 / 2.4, 1);
+		final double begin;
+		final double end;
+		final double length;
+		final float power;
+
+		Motion(double begin, double end, double length, float power) {
+			this.begin = begin;
+			this.end = end;
+			this.length = length;
+			this.power = power;
+		}
+
+		Motion next() {
+			return switch (this) {
+				case LIGHT -> SECOND;
+				case SECOND, FOLLOW -> THIRD;
+				case COUNTER -> FOLLOW;
+				case STAFF -> RETURN;
+				default -> null;
+			};
+		}
+	}
+
+	record Contact(int count, long tick) {
+		boolean accepts(Motion action, long now, double speed) {
+			return action == Motion.SPECIAL && count < 5 && now - tick >= Math.max(1, (int) (2 / speed));
+		}
+	}
+
+	static void init(IEventBus bus) {
+		TYPES.register(bus);
+		bus.addListener((RegisterPayloadHandlersEvent event) -> event.registrar("1").playToServer(Edge.TYPE, Edge.CODEC, (edge, context) -> {
+			if (!(context.player() instanceof ServerPlayer player) || !player.isAlive() || player.isSpectator()
+					|| player.getInventory().getSelectedSlot() != edge.slot || !handles(player.getMainHandItem())) return;
+			state(player).input(player, edge.press);
+		}));
+		NeoForge.EVENT_BUS.addListener((AttackEntityEvent event) -> {
+			if (handles(event.getEntity().getMainHandItem())) event.setCanceled(true);
+		});
+		NeoForge.EVENT_BUS.addListener((PlayerTickEvent.Post event) -> {
+			if (!(event.getEntity() instanceof ServerPlayer player)) return;
+			var combo = player.getExistingDataOrNull(STATE);
+			if (combo == null) return;
+			if (!combo.bound(player) || !player.isAlive() || player.isSpectator()) player.removeData(STATE);
+			else combo.advance(player);
+		});
+	}
+
+	static boolean handles(ItemStack stack) {
+		return stack.getItem() instanceof Weapons.Weapon weapon && (weapon.skill == Skills.GUARD || weapon.skill == Skills.LOVE);
+	}
+
+	private boolean bound(ServerPlayer player) {
+		return level == player.level() && source == player.getMainHandItem() && slot == player.getInventory().getSelectedSlot() && !source.isEmpty();
+	}
+
+	private static Combo state(ServerPlayer player) {
+		var state = player.getExistingDataOrNull(STATE);
+		if (state != null && state.bound(player)) return state;
+		var next = new Combo();
+		next.source = player.getMainHandItem();
+		next.slot = player.getInventory().getSelectedSlot();
+		next.level = player.level();
+		player.setData(STATE, next);
+		return next;
+	}
+
+	static void guard(ServerPlayer player) {
+		var state = state(player);
+		state.motion = null;
+		state.buffered = null;
+		state.pressed = -1;
+		state.counter = false;
+		state.guardUntil = state.level.getGameTime() + 20;
+		player.getCooldowns().addCooldown(state.source, 60);
+	}
+
+	static boolean parry(ServerPlayer player) {
+		var state = player.getExistingDataOrNull(STATE);
+		if (state == null || !state.bound(player) || state.guardUntil - player.level().getGameTime() <= 10) return false;
+		state.counter = true;
+		var cooldowns = player.getCooldowns();
+		cooldowns.removeCooldown(cooldowns.getCooldownGroup(state.source));
+		return true;
+	}
+
+	static boolean special(ServerPlayer player) {
+		var state = state(player);
+		if (state.motion != null) return false;
+		state.begin(player, Motion.SPECIAL);
+		player.getCooldowns().addCooldown(state.source, 200);
+		return true;
+	}
+
+	private void input(ServerPlayer player, boolean press) {
+		long now = level.getGameTime();
+		if (press) {
+			if (lastPress == now || pressed >= 0) return;
+			lastPress = now;
+			if (guardUntil > now && player.isUsingItem() && player.getUseItem() == source) {
+				player.stopUsingItem();
+				guardUntil = 0;
+				begin(player, counter ? Motion.COUNTER : Motion.PUSH);
+			} else if (motion != null) buffered = motion.next();
+			else if (((Weapons.Weapon) source.getItem()).skill == Skills.LOVE) begin(player, Motion.STAFF);
+			else pressed = now;
+		} else if (pressed >= 0) {
+			begin(player, now - pressed >= 10 ? Motion.HEAVY : Motion.LIGHT);
+			pressed = -1;
+		}
+	}
+
+	private void begin(ServerPlayer player, Motion next) {
+		motion = next;
+		buffered = null;
+		struck.clear();
+		started = level.getGameTime();
+		fired = false;
+		yaw = player.getYRot();
+		pitch = player.getXRot();
+		var weapon = (Weapons.Weapon) source.getItem();
+		rate = Math.clamp(player.getAttributeValue(Attributes.ATTACK_SPEED) / weapon.speed, 0.25, 4);
+		float base = weapon.damage + source.getOrDefault(EquipmentComponents.REINFORCEMENT.get(), 0);
+		amount = EquipmentDamageEvent.apply(player, source, base * next.power);
+		if (next == Motion.PUSH) contact(player, started);
+	}
+
+	private void advance(ServerPlayer player) {
+		long now = level.getGameTime();
+		if (pressed >= 0 && now - pressed > 200) pressed = -1;
+		if (motion == null) {
+			if (pressed < 0 && guardUntil <= now) player.removeData(STATE);
+			return;
+		}
+		double elapsed = (now - started) * rate;
+		if (!fired && (motion == Motion.STAFF || motion == Motion.RETURN || motion == Motion.SPECIAL)
+				&& elapsed >= (motion == Motion.SPECIAL ? 121 / 2.4 : 8)) {
+			fired = true;
+			Skills.stars(player, amount, yaw, pitch, motion == Motion.SPECIAL);
+		}
+		if (motion != Motion.PUSH && elapsed >= motion.begin && elapsed - rate < motion.end) contact(player, now);
+		if (elapsed >= motion.length) {
+			if (buffered == null) motion = null;
+			else begin(player, buffered);
+		}
+	}
+
+	private void contact(ServerPlayer player, long now) {
+		var origin = player.getEyePosition();
+		var direction = motion == Motion.SPECIAL ? Vec3.directionFromRotation(pitch, yaw) : player.getLookAngle();
+		double range = motion == Motion.PUSH ? 0.3 : ((Weapons.Weapon) source.getItem()).reach;
+		var bounds = player.getBoundingBox().inflate(range);
+		var relations = CombatData.get(level.getServer());
+		for (var target : level.getEntitiesOfClass(LivingEntity.class, bounds)) {
+			var previous = struck.get(target.getUUID());
+			if (previous != null && !previous.accepts(motion, now, rate)) continue;
+			if (target == player || !target.isAlive() || target.isSpectator() || player.isAlliedTo(target)
+					|| relations.allied(player.getUUID(), target.getUUID()) || target instanceof ServerPlayer other && !player.canHarmPlayer(other)) continue;
+			var point = target.getBoundingBox().getCenter();
+			if (direction.dot(point.subtract(origin).normalize()) < 0.3 || !player.hasLineOfSight(target)) continue;
+			if (motion != Motion.PUSH && target.getBoundingBox().distanceToSqr(origin) > range * range) continue;
+			struck.put(target.getUUID(), new Contact(previous == null ? 1 : previous.count + 1, now));
+			float before = target.getHealth();
+			if (amount > 0 && target.hurtServer(level, player.damageSources().playerAttack(player), amount)
+					&& ((Weapons.Weapon) source.getItem()).skill == Skills.GUARD) player.heal(Math.max(0, before - target.getHealth()) * 0.25F);
+		}
+		var center = origin.add(direction.scale(Math.min(range, 2)));
+		level.sendParticles(ParticleTypes.SWEEP_ATTACK, center.x, center.y, center.z, 1, 0, 0, 0, 0);
+	}
+}

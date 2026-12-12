@@ -19,6 +19,7 @@ import net.neoforged.neoforge.registries.DeferredRegister;
 import net.neoforged.neoforge.registries.NeoForgeRegistries;
 import org.unitego.lobecorp.world.entity.combat.CombatData;
 import org.unitego.seedoflight.api.combat.CombatResources;
+import org.unitego.seedoflight.api.combat.ResourceDamageEvent.Resource;
 import org.unitego.seedoflight.api.containment.WorkRisk.Channel;
 
 import java.util.ArrayDeque;
@@ -36,7 +37,7 @@ final class Skills {
 	static final Action BLACK = new Action(10, 10, 4, Channel.EROSION, false, false, true);
 	static final Action STAR = new Action(25, 10, 0, Channel.SPIRIT, true, false, false);
 	static final Action SPIKE = new Action(30, 30, 0, Channel.THE_SOUL, false, true, false);
-	static final Action LOVE = new Action(30, 3, 10, Channel.PHYSICS, false, false, false);
+	static final Action LOVE = new Action(60, 1, 0, Channel.PHYSICS, false, false, false);
 	static final Action DAREDEVIL = new Action(4, 4, 3, Channel.PHYSICS, true, false, false);
 	static final Action GUARD = new Action(0, 0, 1, Channel.PHYSICS, false, false, false);
 	private static final DeferredRegister<AttachmentType<?>> TYPES = DeferredRegister.create(NeoForgeRegistries.Keys.ATTACHMENT_TYPES, "ego_equipment");
@@ -48,6 +49,7 @@ final class Skills {
 	static Action flight(int range, Channel channel) { return new Action(range, 10, 0, channel, false, false, false); }
 	static void init(IEventBus bus) {
 		TYPES.register(bus);
+		Combo.init(bus);
 		NeoForge.EVENT_BUS.addListener(Skills::tick);
 	}
 
@@ -59,10 +61,14 @@ final class Skills {
 		var direction = actor.getLookAngle().normalize();
 		var plan = weapon.pattern.roll(actor, damage);
 		queue.add(new Flight(actor.getUUID(), action, plan.amounts(), origin, direction));
-		if (action == LOVE) {
-			float turn = (float) Math.toRadians(22.5);
-			queue.add(new Flight(actor.getUUID(), action, plan.amounts(), origin, direction.yRot(turn)));
-			queue.add(new Flight(actor.getUUID(), action, plan.amounts(), origin, direction.yRot(-turn)));
+	}
+
+	static void stars(ServerPlayer actor, float damage, float yaw, float pitch, boolean spread) {
+		var queue = actor.level().getData(FLIGHTS);
+		int steps = spread ? 1 : 0;
+		for (int index = -steps; index <= steps; index++) {
+			var direction = Vec3.directionFromRotation(pitch + index * 22.5F, yaw);
+			queue.add(new Flight(actor.getUUID(), LOVE, AttackPattern.LOVE.roll(actor, damage).amounts(), actor.getEyePosition(), direction));
 		}
 	}
 
@@ -85,7 +91,7 @@ final class Skills {
 		private final Map<Channel, Float> damage;
 		private final Set<UUID> struck = new HashSet<>();
 		private Vec3 start;
-		private int remaining;
+		private double remaining;
 
 		Flight(UUID owner, Action action, float damage, Vec3 origin, Vec3 direction) {
 			this(owner, action, Map.of(action.channel, damage), origin, direction);
@@ -102,7 +108,7 @@ final class Skills {
 
 		boolean advance(ServerLevel level, CombatData relations) {
 			if (!(level.getEntity(owner) instanceof ServerPlayer actor) || !actor.isAlive() || actor.isSpectator()) return false;
-			int distance = Math.min(remaining, action.speed);
+			double distance = Math.min(remaining, action == LOVE ? 0.6 : action.speed);
 			remaining -= distance;
 			var end = start.add(direction.scale(distance));
 			if (!level.hasChunksAt(BlockPos.containing(start), BlockPos.containing(end)) || !level.getWorldBorder().isWithinBounds(BlockPos.containing(end))) return false;
@@ -116,8 +122,8 @@ final class Skills {
 			double radius = action == SPIKE ? 2 : action == DAREDEVIL ? 0.85 : action == MAGIC ? 0.14 : 0.1;
 			var candidates = level.getEntitiesOfClass(LivingEntity.class, new AABB(start, end).inflate(radius),
 					target -> target != actor && target.isAlive() && !target.isSpectator() && !struck.contains(target.getUUID())
-							&& !actor.isAlliedTo(target) && !relations.allied(owner, target.getUUID())
-							&& (!(target instanceof ServerPlayer player) || actor.canHarmPlayer(player)));
+							&& (allied(actor, target, relations) ? action == LOVE
+							: !(target instanceof ServerPlayer player) || actor.canHarmPlayer(player)));
 			var contacts = new ArrayList<Contact>();
 			for (var target : candidates) {
 				var bounds = target.getBoundingBox().inflate(radius);
@@ -128,6 +134,17 @@ final class Skills {
 			for (var contact : contacts) {
 				var target = contact.target;
 				if (!struck.add(target.getUUID())) continue;
+				if (action == LOVE && allied(actor, target, relations)) {
+					damage.forEach((channel, amount) -> {
+						switch (channel) {
+							case PHYSICS -> target.heal(amount * 0.25F);
+							case EROSION -> target.heal(amount * 0.5F);
+							case SPIRIT -> CombatResources.restore(target, Resource.SPIRIT, amount * 0.5F);
+							case THE_SOUL -> CombatResources.restore(target, Resource.SOUL, amount * 0.5F);
+						}
+					});
+					continue;
+				}
 				float amount = CombatResources.resolve(target, damage);
 				if (amount > 0) target.hurtServer(level, actor.damageSources().indirectMagic(actor, actor), amount);
 				if (action == SPIKE) level.sendParticles(ParticleTypes.END_ROD, target.getX(), target.getY(), target.getZ(), 18, 0.2, 1, 0.2, 0.1);
@@ -135,7 +152,11 @@ final class Skills {
 			}
 			level.sendParticles(action == LOVE ? ParticleTypes.HEART : ParticleTypes.END_ROD, end.x, end.y, end.z, 2, 0.05, 0.05, 0.05, 0);
 			start = end;
-			return remaining > 0;
+			return remaining > 1e-6;
+		}
+
+		private boolean allied(ServerPlayer actor, LivingEntity target, CombatData relations) {
+			return actor.isAlliedTo(target) || relations.allied(owner, target.getUUID());
 		}
 	}
 }

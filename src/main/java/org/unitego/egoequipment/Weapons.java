@@ -122,11 +122,12 @@ final class Weapons {
 		if (event.getEntity() instanceof ServerPlayer defender && defender.getUseItem().getItem() instanceof Weapon guard
 				&& guard.skill == Skills.GUARD && defender.getTicksUsingItem() < 20 && !source.is(DamageTypeTags.BYPASSES_SHIELD)
 				&& source.getSourcePosition() != null && defender.getLookAngle().dot(source.getSourcePosition().subtract(defender.position())) > 0) {
-			event.setAmount(event.getAmount() * 0.5F);
+			if (event.getAmount() > 0 && Combo.parry(defender)) event.setCanceled(true);
+			else event.setAmount(event.getAmount() * 0.5F);
 		}
-		if (!source.is(DamageTypes.PLAYER_ATTACK) || !(source.getDirectEntity() instanceof ServerPlayer owner)) return;
+		if (event.isCanceled() || !source.is(DamageTypes.PLAYER_ATTACK) || !(source.getDirectEntity() instanceof ServerPlayer owner)) return;
 		var stack = owner.getMainHandItem();
-		if (stack.getItem() instanceof Weapon weapon) {
+		if (stack.getItem() instanceof Weapon weapon && !Combo.handles(stack)) {
 			var base = EquipmentDamageEvent.apply(owner, stack, event.getAmount());
 			event.setAmount(weapon.pattern.roll(owner, base).resolve(event.getEntity()));
 		}
@@ -162,7 +163,9 @@ final class Weapons {
 
 		final Skills.Action skill;
 		final AttackPattern pattern;
-		private final float damage;
+		final float damage;
+		final double speed;
+		final double reach;
 		private final int cooldown;
 
 		Weapon(Properties properties, double damage, double speed, double reach, Skills.Action skill, AttackPattern pattern) {
@@ -170,6 +173,8 @@ final class Weapons {
 			this.skill = skill;
 			this.pattern = pattern;
 			this.damage = (float) damage;
+			this.speed = speed;
+			this.reach = reach;
 			cooldown = Math.max(1, (int) Math.round(20 / speed));
 		}
 
@@ -177,7 +182,12 @@ final class Weapons {
 			if (skill == null || hand != InteractionHand.MAIN_HAND && !skill.dual()) return InteractionResult.PASS;
 			var stack = player.getItemInHand(hand);
 			if (player.isSpectator() || player.getCooldowns().isOnCooldown(stack)) return InteractionResult.FAIL;
-			if (skill.windup() > 0) player.startUsingItem(hand);
+			if (skill == Skills.LOVE) {
+				if (player instanceof ServerPlayer actor && !Combo.special(actor)) return InteractionResult.FAIL;
+			} else if (skill.windup() > 0) {
+				player.startUsingItem(hand);
+				if (skill == Skills.GUARD && player instanceof ServerPlayer actor) Combo.guard(actor);
+			}
 			else if (player instanceof ServerPlayer actor) cast(actor, stack);
 			return InteractionResult.SUCCESS;
 		}

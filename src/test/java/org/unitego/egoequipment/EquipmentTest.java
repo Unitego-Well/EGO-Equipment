@@ -12,6 +12,19 @@ import org.unitego.seedoflight.api.containment.WorkRisk.Channel;
 import static org.junit.jupiter.api.Assertions.*;
 
 class EquipmentTest {
+	@Test void followUpsAndRepeatedContactsAreLimitedToTheirOwnWindows() {
+		assertSame(Combo.Motion.THIRD, Combo.Motion.LIGHT.next().next());
+		assertSame(Combo.Motion.THIRD, Combo.Motion.COUNTER.next().next());
+		assertNull(Combo.Motion.THIRD.next());
+		assertNull(Combo.Motion.STAFF.next().next());
+		assertEquals(2.5F, Combo.Motion.COUNTER.power);
+		var hit = new Combo.Contact(1, 80);
+		assertFalse(hit.accepts(Combo.Motion.HEAVY, 100, 1));
+		assertFalse(hit.accepts(Combo.Motion.SPECIAL, 81, 1));
+		assertTrue(hit.accepts(Combo.Motion.SPECIAL, 82, 1));
+		assertTrue(hit.accepts(Combo.Motion.SPECIAL, 81, 2));
+		assertFalse(new Combo.Contact(5, 80).accepts(Combo.Motion.SPECIAL, 100, 4));
+	}
 	@Test void multiHitAndConditionalPlansKeepTheirChannelAndThresholds() {
 		var random = RandomSource.create(11);
 		assertEquals(27F, AttackPattern.GAZE.roll(random, 3, 1).amounts().get(Channel.PHYSICS));

@@ -11,9 +11,19 @@ import org.unitego.seedoflight.api.containment.GatherBlueprintsEvent;
 import org.unitego.seedoflight.api.containment.WorkRisk.Channel;
 import org.unitego.seedoflight.api.volume.util.SdfQueryUtil;
 
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 class EquipmentTest {
+	@Test void dailyRewardsResetAndLegacyStatusEffectsAreRegistered() {
+		var first = new EquipmentEffects.Daily(-1, 0).killed(10).killed(10);
+		assertEquals(2, first.kills());
+		assertEquals(1, first.killed(11).kills());
+		for (var name : List.of("smile_reward", "red_eyes_hunting", "red_eyes_speed", "fragments_spirit", "gold_rush_power", "gold_rush_cost", "frost_slow")) {
+			assertTrue(BuiltInRegistries.MOB_EFFECT.containsKey(Identifier.parse("lobecorp:ego_" + name)), name);
+		}
+	}
 	@Test void arcIsAnOrientedShellAndDoesNotFillItsCenter() {
 		assertFalse(SdfQueryUtil.contains(Slash.SHAPE, Vec3.ZERO, 0));
 		assertTrue(Slash.ARC.size() > 20);
@@ -36,7 +46,9 @@ class EquipmentTest {
 	}
 	@Test void multiHitAndConditionalPlansKeepTheirChannelAndThresholds() {
 		var random = RandomSource.create(11);
-		assertEquals(27F, AttackPattern.GAZE.roll(random, 3, 1).amounts().get(Channel.PHYSICS));
+		var gaze = AttackPattern.GAZE.roll(random, 3, 1);
+		assertEquals(3F, gaze.amounts().get(Channel.PHYSICS));
+		assertEquals(8, gaze.later().size());
 		assertEquals(5, AttackPattern.JUSTITIA.roll(random, 3, 1).hits());
 		assertEquals(1, AttackPattern.STAR.roll(random, 1, 0.29F).hits());
 		assertEquals(2, AttackPattern.STAR.roll(random, 1, 0.3F).hits());
@@ -50,7 +62,8 @@ class EquipmentTest {
 			var plan = AttackPattern.MOONLIGHT.roll(random, 9, 1);
 			if (plan.hits() == 3) {
 				changed = true;
-				assertEquals(21F, plan.amounts().get(Channel.EROSION));
+				assertEquals(5.5F, plan.amounts().get(Channel.EROSION));
+				assertEquals(10F, plan.later().getLast());
 			} else assertEquals(9F, plan.amounts().get(Channel.SPIRIT));
 		}
 		assertTrue(changed);

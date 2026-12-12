@@ -39,6 +39,7 @@ final class Weapons {
 
 	static void init(IEventBus bus) {
 		Skills.init(bus);
+		EquipmentEffects.init(bus);
 		weapon("soda", 0.667, 0.667, 3, Skills.flight(7, PHYSICS));
 		weapon("penitence", 6, 1.6, 3, AttackPattern.WHITE);
 		weapon("detonating_baton", 1, 1.6, 2);
@@ -53,7 +54,7 @@ final class Weapons {
 		weapon("engulfing_dream", 1.5, 1, 3, Skills.flight(8, SPIRIT), AttackPattern.BURST);
 		weapon("cherry_blossoms", 1.5, 1, 3, Skills.flight(5, SPIRIT), AttackPattern.BURST);
 		weapon("red_eyes", 8, 1.6, 3);
-		weapon("red_eyes_tachi", 8, 1.6, 3);
+		weapon("red_eyes_tachi", 8, 1.6, 3, AttackPattern.HUNTING);
 		weapon("horn", 7, 1.2, 4);
 		weapon("wrist_cutter", 2.5, 2.4, 2, AttackPattern.WHITE);
 		weapon("regret", 15, 1.15, 5);
@@ -100,11 +101,11 @@ final class Weapons {
 		weapon("diffraction", 16, 1.6, 3, AttackPattern.WHITE);
 		weapon("mimicry", 12, 1.7, 4, Skills.GUARD, AttackPattern.MIMICRY);
 		weapon("justitia", 3, 2, 4, AttackPattern.JUSTITIA);
-		weapon("paradise_lost", 24, 2, 3, Skills.SPIKE);
+		weapon("paradise_lost", 24, 2, 3, Skills.SPIKE, AttackPattern.PARADISE);
 		weapon("twilight", 14, 2, 6, AttackPattern.TWILIGHT);
-		weapon("gold_rush", 5.5, 1.5, 2, AttackPattern.TRIPLE);
+		weapon("gold_rush", 5.5, 1.5, 2, AttackPattern.GOLD);
 		weapon("smile", 13, 1.5, 5, AttackPattern.SMILE);
-		weapon("censored", 9, 1.5, 3, AttackPattern.DOUBLE);
+		weapon("censored", 9, 1.5, 3, AttackPattern.CENSORED);
 		weapon("sound_of_a_star", 9, 1.67, 3, Skills.STAR, AttackPattern.STAR);
 		weapon("pink", 22, 2, 3, Skills.flight(35, PHYSICS));
 		weapon("adoration", 33, 3.47, 3, Skills.flight(15, PHYSICS), AttackPattern.ADORATION);
@@ -129,7 +130,9 @@ final class Weapons {
 		var stack = owner.getMainHandItem();
 		if (stack.getItem() instanceof Weapon weapon && !Combo.handles(stack)) {
 			var base = EquipmentDamageEvent.apply(owner, stack, event.getAmount());
-			event.setAmount(weapon.pattern.roll(owner, base).resolve(event.getEntity()));
+			var plan = weapon.pattern.roll(owner, base);
+			event.setAmount(plan.resolve(event.getEntity()));
+			EquipmentEffects.contact(owner, event.getEntity(), stack, weapon.pattern, plan);
 		}
 	}
 

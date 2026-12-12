@@ -26,6 +26,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -60,7 +61,7 @@ final class Skills {
 		var origin = actor.getEyePosition();
 		var direction = actor.getLookAngle().normalize();
 		var plan = weapon.pattern.roll(actor, damage);
-		queue.add(new Flight(actor.getUUID(), action, plan.amounts(), origin, direction));
+		queue.add(new Flight(actor.getUUID(), action, plan, source, origin, direction));
 	}
 
 	static void stars(ServerPlayer actor, float damage, float yaw, float pitch, boolean spread) {
@@ -68,7 +69,7 @@ final class Skills {
 		int steps = spread ? 1 : 0;
 		for (int index = -steps; index <= steps; index++) {
 			var direction = Vec3.directionFromRotation(pitch + index * 22.5F, yaw);
-			queue.add(new Flight(actor.getUUID(), LOVE, AttackPattern.LOVE.roll(actor, damage).amounts(), actor.getEyePosition(), direction));
+			queue.add(new Flight(actor.getUUID(), LOVE, AttackPattern.LOVE.roll(actor, damage), ItemStack.EMPTY, actor.getEyePosition(), direction));
 		}
 	}
 
@@ -89,18 +90,22 @@ final class Skills {
 		private final Action action;
 		private final Vec3 direction;
 		private final Map<Channel, Float> damage;
+		private final AttackPattern.Plan plan;
+		private final ItemStack source;
 		private final Set<UUID> struck = new HashSet<>();
 		private Vec3 start;
 		private double remaining;
 
 		Flight(UUID owner, Action action, float damage, Vec3 origin, Vec3 direction) {
-			this(owner, action, Map.of(action.channel, damage), origin, direction);
+			this(owner, action, new AttackPattern.Plan(Map.of(action.channel, damage), List.of()), ItemStack.EMPTY, origin, direction);
 		}
 
-		Flight(UUID owner, Action action, Map<Channel, Float> damage, Vec3 origin, Vec3 direction) {
+		Flight(UUID owner, Action action, AttackPattern.Plan plan, ItemStack source, Vec3 origin, Vec3 direction) {
 			this.owner = owner;
 			this.action = action;
-			this.damage = damage;
+			this.plan = plan;
+			this.source = source;
+			this.damage = plan.amounts();
 			this.start = origin;
 			this.direction = direction;
 			this.remaining = action.range;
@@ -146,6 +151,7 @@ final class Skills {
 					continue;
 				}
 				float amount = CombatResources.resolve(target, damage);
+				if (source.getItem() instanceof Weapons.Weapon weapon) EquipmentEffects.contact(actor, target, source, weapon.pattern, plan);
 				if (amount > 0) target.hurtServer(level, actor.damageSources().indirectMagic(actor, actor), amount);
 				if (action == SPIKE) level.sendParticles(ParticleTypes.END_ROD, target.getX(), target.getY(), target.getZ(), 18, 0.2, 1, 0.2, 0.1);
 				if (!action.pierce) return false;

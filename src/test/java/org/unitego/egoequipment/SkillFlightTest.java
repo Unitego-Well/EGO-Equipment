@@ -7,6 +7,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.damagesource.DamageSources;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.border.WorldBorder;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
@@ -47,6 +48,7 @@ class SkillFlightTest {
 
 	private LivingEntity target(double distance) {
 		var entity = mock(LivingEntity.class);
+		when(entity.getMainHandItem()).thenReturn(ItemStack.EMPTY);
 		when(entity.isAlive()).thenReturn(true);
 		when(entity.level()).thenReturn(level);
 		when(entity.getUUID()).thenReturn(UUID.randomUUID());

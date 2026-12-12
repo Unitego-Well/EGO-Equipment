@@ -1,5 +1,5 @@
 {
-	"parent": "builtin/entity",
+	"textures": {"particle": "lobecorp:item/weapon/magic_bullet_weapon"},
 	"display": {
 		"thirdperson_righthand": {
 			"rotation": [

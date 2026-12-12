@@ -15,8 +15,10 @@
 				]
 			},
 			"bones": [
+				{"name": "item_root", "pivot": [0, 0, 0]},
 				{
 					"name": "bone",
+					"parent": "item_root",
 					"locators": {
 						"muzzle": [0, 3.45, -6.5],
 						"bore": [0, 3.45, -5.5]

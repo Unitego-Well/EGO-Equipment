@@ -1,5 +1,5 @@
 {
-	"parent": "builtin/entity",
+	"textures": {"particle": "lobecorp:item/weapon/solemn_lament_white_weapon"},
 	"display": {
 		"thirdperson_righthand": {
 			"translation": [

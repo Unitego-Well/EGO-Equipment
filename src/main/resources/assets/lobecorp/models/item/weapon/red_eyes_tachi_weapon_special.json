@@ -1,5 +1,5 @@
 {
-	"parent": "builtin/entity",
+	"textures": {"particle": "lobecorp:item/weapon/red_eyes_tachi_weapon"},
 	"display": {
 		"thirdperson_righthand": {
 			"rotation": [

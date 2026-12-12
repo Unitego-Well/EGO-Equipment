@@ -1,5 +1,5 @@
 {
-	"parent": "builtin/entity",
+	"textures": {"particle": "lobecorp:item/weapon/in_the_name_of_love_and_hate_weapon"},
 	"display": {
 		"thirdperson_righthand": {
 			"rotation": [

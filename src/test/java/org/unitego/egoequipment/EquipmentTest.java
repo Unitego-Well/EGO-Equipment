@@ -11,6 +11,20 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class EquipmentTest {
 	@Test
+	void activeActionsAreBoundToTheirRegisteredItems() {
+		var items = BuiltInRegistries.ITEM;
+		assertEquals(24, items.stream().filter(item -> item instanceof Weapons.Weapon weapon && weapon.skill != null).count());
+		var magic = (Weapons.Weapon) items.getOptional(Identifier.parse("lobecorp:magic_bullet_weapon")).orElseThrow();
+		assertSame(Skills.MAGIC, magic.skill);
+		assertEquals(60, magic.skill.range());
+		assertTrue(magic.skill.pierce());
+		assertFalse(magic.skill.dual());
+		assertTrue(Skills.BLACK.dual() && Skills.WHITE.dual());
+		assertTrue(Skills.STAR.pierce());
+		assertFalse(Skills.STAR.throughWalls());
+	}
+
+	@Test
 	void gearDoesNotRequireGiftOrFacilityRegistrations() {
 		var mods = ModList.get();
 		assertTrue(mods.isLoaded("seed_of_light"));

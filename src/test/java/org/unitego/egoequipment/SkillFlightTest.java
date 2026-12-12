@@ -1,0 +1,105 @@
+package org.unitego.egoequipment;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.damagesource.DamageSources;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.level.border.WorldBorder;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.unitego.lobecorp.world.entity.combat.CombatData;
+import org.unitego.seedoflight.api.combat.CombatAttributes;
+import org.unitego.seedoflight.api.containment.WorkRisk.Channel;
+
+import java.util.List;
+import java.util.UUID;
+import java.util.function.Predicate;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+class SkillFlightTest {
+	private final ServerLevel level = mock(ServerLevel.class);
+	private final ServerPlayer actor = mock(ServerPlayer.class);
+	private final CombatData relations = mock(CombatData.class);
+	private final DamageSource damage = mock(DamageSource.class);
+	private final UUID owner = UUID.randomUUID();
+	private final Vec3 forward = new Vec3(0, 0, 1);
+
+	@BeforeEach void setup() {
+		var sources = mock(DamageSources.class);
+		var border = mock(WorldBorder.class);
+		when(level.getEntity(owner)).thenReturn(actor);
+		when(actor.isAlive()).thenReturn(true);
+		when(actor.damageSources()).thenReturn(sources);
+		when(sources.indirectMagic(actor, actor)).thenReturn(damage);
+		when(level.getWorldBorder()).thenReturn(border);
+		when(border.isWithinBounds(any(BlockPos.class))).thenReturn(true);
+		when(level.hasChunksAt(any(BlockPos.class), any(BlockPos.class))).thenReturn(true);
+	}
+
+	private LivingEntity target(double distance) {
+		var entity = mock(LivingEntity.class);
+		when(entity.isAlive()).thenReturn(true);
+		when(entity.level()).thenReturn(level);
+		when(entity.getUUID()).thenReturn(UUID.randomUUID());
+		when(entity.getBoundingBox()).thenReturn(new AABB(-0.4, -1, distance, 0.4, 1, distance + 1));
+		when(entity.getPersistentData()).thenReturn(new CompoundTag());
+		when(entity.getAttributeValue(CombatAttributes.MAX_RATIONALITY)).thenReturn(20D);
+		when(entity.getAttributeValue(CombatAttributes.PHYSICAL)).thenReturn(1D);
+		when(entity.getAttributeValue(CombatAttributes.EROSION)).thenReturn(1D);
+		return entity;
+	}
+
+	private void candidates(LivingEntity... ordered) {
+		when(level.getEntitiesOfClass(eq(LivingEntity.class), any(), any())).thenAnswer(call -> {
+			Predicate<LivingEntity> filter = call.getArgument(2);
+			return List.of(ordered).stream().filter(filter).toList();
+		});
+	}
+
+	@Test void normalFlightStopsAtFirstNonAlliedContactAndHonorsWalls() {
+		var distant = target(7);
+		var nearer = target(3);
+		var ally = target(1);
+		when(relations.allied(owner, ally.getUUID())).thenReturn(true);
+		candidates(distant, nearer, ally);
+		var wall = mock(BlockHitResult.class);
+		when(wall.getType()).thenReturn(HitResult.Type.BLOCK);
+		when(wall.getLocation()).thenReturn(new Vec3(0, 0, 5));
+		when(level.clip(any())).thenReturn(wall);
+		var flight = new Skills.Flight(owner, Skills.flight(10, Channel.PHYSICS), 6, Vec3.ZERO, forward);
+		assertFalse(flight.advance(level, relations));
+		verify(nearer).hurtServer(level, damage, 6);
+		verify(distant, never()).hurtServer(any(), any(), anyFloat());
+		verify(ally, never()).hurtServer(any(), any(), anyFloat());
+	}
+
+	@Test void magicRetainsTheOriginalAmountAndDoesNotHitOneEntityTwice() {
+		var crossing = target(2.8);
+		candidates(crossing);
+		var flight = new Skills.Flight(owner, Skills.MAGIC, 13, Vec3.ZERO, forward);
+		assertTrue(flight.advance(level, relations));
+		assertTrue(flight.advance(level, relations));
+		verify(crossing).hurtServer(level, damage, 13);
+		verify(actor, never()).getMainHandItem();
+		verify(level, never()).clip(any());
+		assertEquals(7, crossing.getPersistentData().getFloatOr("containment:rationality", -1));
+	}
+
+	@Test void unloadedPathsAndMissingCastersStopWithoutQueryingEntities() {
+		when(level.hasChunksAt(any(BlockPos.class), any(BlockPos.class))).thenReturn(false);
+		var flight = new Skills.Flight(owner, Skills.MAGIC, 7, Vec3.ZERO, forward);
+		assertFalse(flight.advance(level, relations));
+		when(level.getEntity(owner)).thenReturn(null);
+		assertFalse(flight.advance(level, relations));
+		verify(level, never()).getEntitiesOfClass(eq(LivingEntity.class), any(), any());
+	}
+}

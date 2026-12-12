@@ -7,13 +7,21 @@ import com.geckolib.animatable.manager.AnimatableManager;
 import com.geckolib.util.GeckoLibUtil;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.tags.DamageTypeTags;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
 import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.entity.EquipmentSlotGroup;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.ItemUseAnimation;
 import net.minecraft.world.item.component.ItemAttributeModifiers;
+import net.minecraft.world.level.Level;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent;
@@ -23,23 +31,26 @@ import org.unitego.seedoflight.api.combat.EquipmentDamageEvent;
 
 import java.util.function.Consumer;
 
+import static org.unitego.seedoflight.api.containment.WorkRisk.Channel.*;
+
 final class Weapons {
 	private static final DeferredRegister.Items ITEMS = DeferredRegister.createItems("lobecorp");
 
 	static void init(IEventBus bus) {
-		weapon("soda", 0.667, 0.667, 3);
+		Skills.init(bus);
+		weapon("soda", 0.667, 0.667, 3, Skills.flight(7, PHYSICS));
 		weapon("penitence", 6, 1.6, 3);
 		weapon("detonating_baton", 1, 1.6, 2);
 		weapon("wingbeat", 6, 1.6, 3);
 		weapon("comprehension_teth", 6, 1.6, 3);
 		weapon("comprehension_he", 6, 1.6, 3);
-		weapon("fourth_match_flame", 25, 5, 3);
-		weapon("solitude", 2.5, 0.667, 3);
-		weapon("beak", 2.5, 0.667, 3);
-		weapon("today_is_expression", 2.5, 0.667, 3);
-		weapon("tough", 3, 0.667, 3);
-		weapon("engulfing_dream", 1.5, 1, 3);
-		weapon("cherry_blossoms", 1.5, 1, 3);
+		weapon("fourth_match_flame", 25, 5, 3, Skills.flight(12, PHYSICS));
+		weapon("solitude", 2.5, 0.667, 3, Skills.flight(7, SPIRIT));
+		weapon("beak", 2.5, 0.667, 3, Skills.flight(7, PHYSICS));
+		weapon("today_is_expression", 2.5, 0.667, 3, Skills.flight(7, EROSION));
+		weapon("tough", 3, 0.667, 3, Skills.flight(7, SPIRIT));
+		weapon("engulfing_dream", 1.5, 1, 3, Skills.flight(8, SPIRIT));
+		weapon("cherry_blossoms", 1.5, 1, 3, Skills.flight(5, SPIRIT));
 		weapon("red_eyes", 8, 1.6, 3);
 		weapon("red_eyes_tachi", 8, 1.6, 3);
 		weapon("horn", 7, 1.2, 4);
@@ -50,12 +61,12 @@ final class Weapons {
 		weapon("so_cute", 5, 4, 2);
 		weapon("standard_training_ego", 6, 1.6, 3);
 		weapon("screaming_wedge", 12, 2, 3);
-		weapon("harmony", 40, 5, 3);
-		weapon("laetitia", 5.5, 1, 3);
-		weapon("syrinx", 3, 0.5, 3);
+		weapon("harmony", 40, 5, 3, Skills.flight(12, SPIRIT));
+		weapon("laetitia", 5.5, 1, 3, Skills.flight(12, EROSION));
+		weapon("syrinx", 3, 0.5, 3, Skills.flight(10, SPIRIT));
 		weapon("grinder_mk4", 1.5, 1.67, 4);
 		weapon("our_galaxy", 11, 2, 8);
-		weapon("life_for_a_daredevil", 8, 1.33, 4);
+		weapon("life_for_a_daredevil", 8, 1.33, 4, Skills.DAREDEVIL);
 		weapon("gaze", 3, 2.9, 4);
 		weapon("pleasure", 2.5, 1.67, 5);
 		weapon("bear_paws", 7, 4, 2);
@@ -64,20 +75,20 @@ final class Weapons {
 		weapon("frost_splinter", 7, 1.2, 4);
 		weapon("christmas", 12, 1.6, 3);
 		weapon("harvest", 8, 1.2, 4);
-		weapon("hornet", 7.5, 1, 3);
+		weapon("hornet", 7.5, 1, 3, Skills.flight(12, PHYSICS));
 		weapon("faint_aroma", 15, 2, 3);
-		weapon("exuviae", 42.5, 5, 3);
+		weapon("exuviae", 42.5, 5, 3, Skills.flight(12, PHYSICS));
 		weapon("hypocrisy", 15, 2, 3);
-		weapon("in_the_name_of_love_and_hate", 6.5, 0.83, 3);
+		weapon("in_the_name_of_love_and_hate", 6.5, 0.83, 3, Skills.LOVE);
 		weapon("crimson_scar", 12, 1.53, 3);
 		weapon("cobalt_scar", 15, 1.83, 3);
-		weapon("solemn_lament_black", 2, 0.5, 3);
-		weapon("solemn_lament_white", 2, 0.5, 3);
-		weapon("magic_bullet", 21, 2.33, 3);
+		weapon("solemn_lament_black", 2, 0.5, 3, Skills.BLACK);
+		weapon("solemn_lament_white", 2, 0.5, 3, Skills.WHITE);
+		weapon("magic_bullet", 21, 2.33, 3, Skills.MAGIC);
 		weapon("black_swan", 6, 1.63, 3);
 		weapon("ecstasy", 3, 0.83, 10);
 		weapon("the_sword_sharpened_with_tears", 10.5, 1.33, 4);
-		weapon("feather_of_honor", 4.5, 0.5, 3);
+		weapon("feather_of_honor", 4.5, 0.5, 3, Skills.flight(15, SPIRIT));
 		weapon("discord", 9, 1.33, 5);
 		weapon("moonlight", 9, 1.17, 3);
 		weapon("amita", 3.5, 2.33, 3);
@@ -86,16 +97,16 @@ final class Weapons {
 		weapon("spore", 12, 1.2, 4);
 		weapon("heaven", 10, 1.2, 4);
 		weapon("diffraction", 16, 1.6, 3);
-		weapon("mimicry", 12, 1.7, 4);
+		weapon("mimicry", 12, 1.7, 4, Skills.GUARD);
 		weapon("justitia", 3, 2, 4);
-		weapon("paradise_lost", 24, 2, 3);
+		weapon("paradise_lost", 24, 2, 3, Skills.SPIKE);
 		weapon("twilight", 14, 2, 6);
 		weapon("gold_rush", 5.5, 1.5, 2);
 		weapon("smile", 13, 1.5, 5);
 		weapon("censored", 9, 1.5, 3);
-		weapon("sound_of_a_star", 9, 1.67, 3);
-		weapon("pink", 22, 2, 3);
-		weapon("adoration", 33, 3.47, 3);
+		weapon("sound_of_a_star", 9, 1.67, 3, Skills.STAR);
+		weapon("pink", 22, 2, 3, Skills.flight(35, PHYSICS));
+		weapon("adoration", 33, 3.47, 3, Skills.flight(15, PHYSICS));
 		ITEMS.register(bus);
 		bus.addListener((BuildCreativeModeTabContentsEvent event) -> {
 			if (event.getTabKey() == CreativeModeTabs.COMBAT) {
@@ -107,6 +118,11 @@ final class Weapons {
 
 	private static void applyModifiers(LivingIncomingDamageEvent event) {
 		var source = event.getSource();
+		if (event.getEntity() instanceof ServerPlayer defender && defender.getUseItem().getItem() instanceof Weapon guard
+				&& guard.skill == Skills.GUARD && defender.getTicksUsingItem() < 20 && !source.is(DamageTypeTags.BYPASSES_SHIELD)
+				&& source.getSourcePosition() != null && defender.getLookAngle().dot(source.getSourcePosition().subtract(defender.position())) > 0) {
+			event.setAmount(event.getAmount() * 0.5F);
+		}
 		if (!source.is(DamageTypes.PLAYER_ATTACK) || !(source.getDirectEntity() instanceof ServerPlayer owner)) return;
 		var stack = owner.getMainHandItem();
 		if (stack.getItem() instanceof Weapon) {
@@ -115,7 +131,11 @@ final class Weapons {
 	}
 
 	private static void weapon(String name, double damage, double speed, double reach) {
-		ITEMS.registerItem(name + "_weapon", properties -> new Weapon(properties, damage, speed, reach));
+		weapon(name, damage, speed, reach, null);
+	}
+
+	private static void weapon(String name, double damage, double speed, double reach, Skills.Action skill) {
+		ITEMS.registerItem(name + "_weapon", properties -> new Weapon(properties, damage, speed, reach, skill));
 	}
 
 	static final class Weapon extends Item implements GeoItem {
@@ -124,8 +144,41 @@ final class Weapons {
 		@Override public void registerControllers(AnimatableManager.ControllerRegistrar controllers) {}
 		@Override public void createGeoRenderer(Consumer<GeoRenderProvider> consumer) { consumer.accept(EquipmentRenderers.held(this)); }
 
-		Weapon(Properties properties, double damage, double speed, double reach) {
+		final Skills.Action skill;
+		private final float damage;
+		private final int cooldown;
+
+		Weapon(Properties properties, double damage, double speed, double reach, Skills.Action skill) {
 			super(properties.stacksTo(1).fireResistant().attributes(modifiers(damage, speed, reach)));
+			this.skill = skill;
+			this.damage = (float) damage;
+			cooldown = Math.max(1, (int) Math.round(20 / speed));
+		}
+
+		@Override public InteractionResult use(Level level, Player player, InteractionHand hand) {
+			if (skill == null || hand != InteractionHand.MAIN_HAND && !skill.dual()) return InteractionResult.PASS;
+			var stack = player.getItemInHand(hand);
+			if (player.isSpectator() || player.getCooldowns().isOnCooldown(stack)) return InteractionResult.FAIL;
+			if (skill.windup() > 0) player.startUsingItem(hand);
+			else if (player instanceof ServerPlayer actor) cast(actor, stack);
+			return InteractionResult.SUCCESS;
+		}
+
+		@Override public ItemUseAnimation getUseAnimation(ItemStack stack) {
+			return skill == null ? ItemUseAnimation.NONE : skill == Skills.GUARD ? ItemUseAnimation.BLOCK : ItemUseAnimation.BOW;
+		}
+		@Override public int getUseDuration(ItemStack stack, LivingEntity entity) { return skill == Skills.GUARD ? 20 : 72000; }
+		@Override public boolean releaseUsing(ItemStack stack, Level level, LivingEntity entity, int remaining) {
+			if (skill == null || skill == Skills.GUARD || !(entity instanceof ServerPlayer actor) || !actor.isAlive()
+					|| actor.isSpectator() || actor.getCooldowns().isOnCooldown(stack) || actor.getItemInHand(actor.getUsedItemHand()) != stack
+					|| getUseDuration(stack, entity) - remaining < skill.windup()) return false;
+			cast(actor, stack);
+			return true;
+		}
+
+		private void cast(ServerPlayer actor, ItemStack stack) {
+			actor.getCooldowns().addCooldown(stack, cooldown);
+			Skills.cast(actor, stack, skill, EquipmentDamageEvent.apply(actor, stack, damage));
 		}
 
 		private static ItemAttributeModifiers modifiers(double damage, double speed, double reach) {

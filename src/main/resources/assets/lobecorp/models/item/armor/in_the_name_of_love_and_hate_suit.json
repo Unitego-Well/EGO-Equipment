@@ -1,0 +1,6 @@
+{
+  "parent": "minecraft:item/generated",
+  "textures": {
+    "layer0": "lobecorp:item/armor/in_the_name_of_love_and_hate_chestplate"
+  }
+}

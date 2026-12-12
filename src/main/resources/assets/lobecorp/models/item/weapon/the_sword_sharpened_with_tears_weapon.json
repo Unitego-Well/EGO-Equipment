@@ -1,0 +1,6 @@
+{
+  "parent": "minecraft:item/handheld",
+  "textures": {
+    "layer0": "lobecorp:item/weapon/the_sword_sharpened_with_tears_weapon"
+  }
+}

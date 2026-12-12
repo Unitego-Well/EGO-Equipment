@@ -1,0 +1,6 @@
+{
+  "parent": "minecraft:item/handheld",
+  "textures": {
+    "layer0": "lobecorp:item/weapon/in_the_name_of_love_and_hate_weapon"
+  }
+}

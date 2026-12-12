@@ -1,0 +1,12 @@
+{
+  "add_cosmetic": false,
+  "drop_rule": "always_keep",
+  "entities": [
+    "minecraft:player"
+  ],
+  "order": 214,
+  "size": 1,
+  "validators": [
+    "curios:tag"
+  ]
+}

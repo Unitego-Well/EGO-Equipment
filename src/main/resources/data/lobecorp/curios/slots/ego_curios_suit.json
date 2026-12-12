@@ -2,7 +2,8 @@
   "add_cosmetic": false,
   "drop_rule": "always_keep",
   "entities": [
-    "minecraft:player"
+    "minecraft:player",
+    "lobecorp:facility_employee"
   ],
   "order": 214,
   "size": 1,

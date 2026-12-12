@@ -24,7 +24,9 @@ import net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent;
 import net.neoforged.neoforge.registries.DeferredItem;
 import net.neoforged.neoforge.registries.DeferredRegister;
 import org.unitego.seedoflight.api.combat.CombatAttributes;
+import org.unitego.seedoflight.api.containment.EmployeeEquipmentEvent;
 import top.theillusivec4.curios.api.CurioAttributeModifiers;
+import top.theillusivec4.curios.api.CuriosApi;
 import top.theillusivec4.curios.api.SlotContext;
 import top.theillusivec4.curios.api.type.capability.ICurioItem;
 
@@ -37,6 +39,7 @@ import static org.unitego.egoequipment.ArmorSuits.Grade.*;
 final class ArmorSuits {
 	private static final DeferredRegister.Items ITEMS = DeferredRegister.createItems("lobecorp");
 	static final Map<DeferredItem<Suit>, Identifier> MODELS = new LinkedHashMap<>();
+	private static final String SLOT = "ego_curios_suit";
 	static final List<ArmorType> PARTS = List.of(ArmorType.CHESTPLATE, ArmorType.LEGGINGS, ArmorType.BOOTS);
 
 	enum Grade {
@@ -187,6 +190,27 @@ final class ArmorSuits {
 				Identifier.fromNamespaceAndPath("lobecorp", "ego_suit"), value, AttributeModifier.Operation.ADD_VALUE));
 	}
 
+	static void equip(EmployeeEquipmentEvent event) {
+		if (event.handled()) return;
+		var wearer = event.employee();
+		var player = event.supervisor();
+		var held = player.getItemInHand(event.hand());
+		if (!held.isEmpty() && !(held.getItem() instanceof Suit)) return;
+		var handler = CuriosApi.getCuriosInventory(wearer).flatMap(inventory -> inventory.getStacksHandler(SLOT)).orElse(null);
+		if (handler == null || handler.getStacks().getSlots() < 1) return;
+		var slot = handler.getStacks();
+		var equipped = slot.getStackInSlot(0);
+		if (held.isEmpty() && equipped.getItem() instanceof Suit) {
+			slot.setStackInSlot(0, ItemStack.EMPTY);
+			player.setItemInHand(event.hand(), equipped);
+		} else if (held.getItem() instanceof Suit suit && equipped.isEmpty()
+				&& suit.canEquip(new SlotContext(SLOT, wearer, 0, false, true), held)) {
+			slot.setStackInSlot(0, held.copyWithCount(1));
+			if (!player.isCreative()) held.shrink(1);
+		} else return;
+		event.complete();
+	}
+
 	static final class Suit extends Item implements ICurioItem, GeoItem {
 		private final AnimatableInstanceCache cache = GeckoLibUtil.createInstanceCache(this);
 		@Override public AnimatableInstanceCache getAnimatableInstanceCache() { return cache; }
@@ -203,7 +227,7 @@ final class ArmorSuits {
 
 		@Override
 		public boolean canEquip(SlotContext context, ItemStack stack) {
-			return context.identifier().equals("ego_curios_suit") && context.index() == 0 && !context.cosmetic();
+			return context.identifier().equals(SLOT) && context.index() == 0 && !context.cosmetic();
 		}
 	}
 }

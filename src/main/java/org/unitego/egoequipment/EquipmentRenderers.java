@@ -5,6 +5,7 @@ import com.geckolib.model.GeoModel;
 import com.geckolib.renderer.GeoItemRenderer;
 import com.geckolib.renderer.base.GeoRenderState;
 import net.minecraft.client.Minecraft;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.EquipmentSlot;
@@ -18,7 +19,10 @@ import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.InputEvent;
 import net.neoforged.neoforge.client.network.ClientPacketDistributor;
+import net.neoforged.neoforge.client.network.event.RegisterClientPayloadHandlersEvent;
+import net.neoforged.neoforge.common.NeoForge;
 import org.unitego.seedoflight.api.client.WearableRenderer;
+import org.unitego.seedoflight.api.volume.CutEvent;
 import top.theillusivec4.curios.api.client.ICurioRenderer;
 
 import java.util.List;
@@ -27,6 +31,20 @@ import java.util.List;
 public final class EquipmentRenderers {
 	private static ItemStack held;
 	private static int slot;
+
+	@SubscribeEvent public static void effects(RegisterClientPayloadHandlersEvent event) {
+		if (ModList.get().isLoaded("lobecorp")) return;
+		event.register(Slash.TYPE, (slash, context) -> {
+			var game = Minecraft.getInstance();
+			if (game.level == null || game.player == null || game.player.distanceToSqr(slash.origin()) > 64 * 64) return;
+			var pose = slash.placement();
+			if (NeoForge.EVENT_BUS.post(new CutEvent(Slash.SHAPE, pose)).submitted()) return;
+			for (var sample : Slash.ARC) {
+				var pos = pose.localToWorld(sample);
+				game.level.addParticle(slash.heavy() ? ParticleTypes.CRIT : ParticleTypes.END_ROD, pos.x, pos.y, pos.z, 0, 0, 0);
+			}
+		});
+	}
 
 	@SubscribeEvent public static void attack(InputEvent.InteractionKeyMappingTriggered event) {
 		if (!event.isAttack() || event.isCanceled() || ModList.get().isLoaded("lobecorp")) return;

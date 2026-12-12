@@ -1,6 +1,5 @@
 package org.unitego.egoequipment;
 
-import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
@@ -17,6 +16,7 @@ import net.neoforged.neoforge.attachment.AttachmentType;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
+import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredRegister;
@@ -44,6 +44,7 @@ final class Combo {
 	private Motion motion;
 	private Motion buffered;
 	private boolean fired;
+	private boolean displayed;
 	private float yaw;
 	private float pitch;
 	private float amount;
@@ -91,6 +92,7 @@ final class Combo {
 
 	static void init(IEventBus bus) {
 		TYPES.register(bus);
+		bus.addListener((RegisterPayloadHandlersEvent event) -> event.registrar("1").playToClient(Slash.TYPE, Slash.CODEC));
 		bus.addListener((RegisterPayloadHandlersEvent event) -> event.registrar("1").playToServer(Edge.TYPE, Edge.CODEC, (edge, context) -> {
 			if (!(context.player() instanceof ServerPlayer player) || !player.isAlive() || player.isSpectator()
 					|| player.getInventory().getSelectedSlot() != edge.slot || !handles(player.getMainHandItem())) return;
@@ -178,6 +180,7 @@ final class Combo {
 		struck.clear();
 		started = level.getGameTime();
 		fired = false;
+		displayed = false;
 		yaw = player.getYRot();
 		pitch = player.getXRot();
 		var weapon = (Weapons.Weapon) source.getItem();
@@ -209,6 +212,13 @@ final class Combo {
 
 	private void contact(ServerPlayer player, long now) {
 		var origin = player.getEyePosition();
+		if (!displayed) {
+			displayed = true;
+			PacketDistributor.sendToPlayersTrackingEntityAndSelf(player, new Slash(origin.add(0, -0.45, 0),
+					motion == Motion.SPECIAL ? yaw : player.getYRot(), motion == Motion.SPECIAL ? pitch : player.getXRot(),
+					motion == Motion.SECOND || motion == Motion.FOLLOW || motion == Motion.RETURN,
+					motion == Motion.HEAVY || motion == Motion.COUNTER));
+		}
 		var direction = motion == Motion.SPECIAL ? Vec3.directionFromRotation(pitch, yaw) : player.getLookAngle();
 		double range = motion == Motion.PUSH ? 0.3 : ((Weapons.Weapon) source.getItem()).reach;
 		var bounds = player.getBoundingBox().inflate(range);
@@ -226,7 +236,5 @@ final class Combo {
 			if (amount > 0 && target.hurtServer(level, player.damageSources().playerAttack(player), amount)
 					&& ((Weapons.Weapon) source.getItem()).skill == Skills.GUARD) player.heal(Math.max(0, before - target.getHealth()) * 0.25F);
 		}
-		var center = origin.add(direction.scale(Math.min(range, 2)));
-		level.sendParticles(ParticleTypes.SWEEP_ATTACK, center.x, center.y, center.z, 1, 0, 0, 0, 0);
 	}
 }

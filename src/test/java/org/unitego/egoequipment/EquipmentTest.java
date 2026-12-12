@@ -3,15 +3,24 @@ package org.unitego.egoequipment;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.RandomSource;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.common.NeoForge;
 import org.junit.jupiter.api.Test;
 import org.unitego.seedoflight.api.containment.GatherBlueprintsEvent;
 import org.unitego.seedoflight.api.containment.WorkRisk.Channel;
+import org.unitego.seedoflight.api.volume.util.SdfQueryUtil;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class EquipmentTest {
+	@Test void arcIsAnOrientedShellAndDoesNotFillItsCenter() {
+		assertFalse(SdfQueryUtil.contains(Slash.SHAPE, Vec3.ZERO, 0));
+		assertTrue(Slash.ARC.size() > 20);
+		for (var point : Slash.ARC) assertTrue(SdfQueryUtil.contains(Slash.SHAPE, point, 0));
+		var slash = new Slash(Vec3.ZERO, 90, 0, false, true);
+		assertTrue(slash.placement().localToWorld(new Vec3(0, 0, 1)).x < -3);
+	}
 	@Test void followUpsAndRepeatedContactsAreLimitedToTheirOwnWindows() {
 		assertSame(Combo.Motion.THIRD, Combo.Motion.LIGHT.next().next());
 		assertSame(Combo.Motion.THIRD, Combo.Motion.COUNTER.next().next());

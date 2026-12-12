@@ -5,9 +5,11 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.ai.attributes.Attribute;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent;
 import net.neoforged.neoforge.registries.DeferredRegister;
 import org.unitego.seedoflight.api.combat.CombatAttributes;
 import top.theillusivec4.curios.api.CurioAttributeModifiers;
@@ -98,6 +100,11 @@ final class ArmorSuits {
 		suit("adoration", ALEPH, 0.3, 0.6, 0.3, 1);
 		suit("pink", ALEPH, 0.5, 0.3, 0.4, 1);
 		ITEMS.register(bus);
+		bus.addListener((BuildCreativeModeTabContentsEvent event) -> {
+			if (event.getTabKey() == CreativeModeTabs.COMBAT) {
+				for (var item : ITEMS.getEntries()) event.accept(item.get());
+			}
+		});
 	}
 
 	private static void suit(String name, Grade grade, double physical, double spirit, double erosion, double soul) {

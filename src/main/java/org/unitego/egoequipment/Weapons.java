@@ -6,10 +6,12 @@ import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.entity.EquipmentSlotGroup;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.component.ItemAttributeModifiers;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent;
 import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import net.neoforged.neoforge.registries.DeferredRegister;
 import org.unitego.seedoflight.api.combat.EquipmentDamageEvent;
@@ -88,6 +90,11 @@ final class Weapons {
 		weapon("pink", 22, 2, 3);
 		weapon("adoration", 33, 3.47, 3);
 		ITEMS.register(bus);
+		bus.addListener((BuildCreativeModeTabContentsEvent event) -> {
+			if (event.getTabKey() == CreativeModeTabs.COMBAT) {
+				for (var item : ITEMS.getEntries()) event.accept(item.get());
+			}
+		});
 		NeoForge.EVENT_BUS.addListener(Weapons::applyModifiers);
 	}
 

@@ -1,0 +1,67 @@
+{
+	"parent": "builtin/entity",
+	"display": {
+		"thirdperson_righthand": {
+			"rotation": [
+				0,
+				-90,
+				0
+			],
+			"translation": [
+				0,
+				-13.02,
+				1.25
+			]
+		},
+		"thirdperson_lefthand": {
+			"translation": [
+				0,
+				-15.5,
+				1.25
+			]
+		},
+		"firstperson_righthand": {
+			"translation": [
+				0,
+				-15.5,
+				1.25
+			]
+		},
+		"firstperson_lefthand": {
+			"translation": [
+				0,
+				-15.5,
+				1.25
+			]
+		},
+		"ground": {
+			"translation": [
+				0,
+				-1,
+				0
+			],
+			"scale": [
+				0.32,
+				0.32,
+				0.32
+			]
+		},
+		"fixed": {
+			"rotation": [
+				0,
+				0,
+				44
+			],
+			"translation": [
+				5.75,
+				-6.75,
+				0
+			],
+			"scale": [
+				0.5,
+				0.5,
+				0.5
+			]
+		}
+	}
+}

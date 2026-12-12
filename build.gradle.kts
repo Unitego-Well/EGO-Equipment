@@ -16,6 +16,10 @@ val curiosVersion = providers.gradleProperty("curiosVersion").orNull
 repositories {
     mavenLocal()
     mavenCentral()
+    exclusiveContent {
+        forRepository { maven("https://dl.cloudsmith.io/public/geckolib3/geckolib/maven/") }
+        filter { includeGroup("com.geckolib") }
+    }
     if (curiosVersion != null) {
         exclusiveContent {
             forRepository { maven("https://maven.theillusivec4.top/") }
@@ -25,6 +29,7 @@ repositories {
 }
 
 dependencies {
+    implementation("com.geckolib:geckolib-neoforge-26.1.2:5.5.3")
     if (seedVersion != null) api("org.unitego:SeedOfLight:$seedVersion")
     if (curiosVersion != null) implementation("top.theillusivec4.curios:curios-neoforge:$curiosVersion")
     testImplementation(platform("org.junit:junit-bom:6.1.3"))

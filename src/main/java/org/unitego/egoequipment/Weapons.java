@@ -1,5 +1,10 @@
 package org.unitego.egoequipment;
 
+import com.geckolib.animatable.GeoItem;
+import com.geckolib.animatable.client.GeoRenderProvider;
+import com.geckolib.animatable.instance.AnimatableInstanceCache;
+import com.geckolib.animatable.manager.AnimatableManager;
+import com.geckolib.util.GeckoLibUtil;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.damagesource.DamageTypes;
@@ -15,6 +20,8 @@ import net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent;
 import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import net.neoforged.neoforge.registries.DeferredRegister;
 import org.unitego.seedoflight.api.combat.EquipmentDamageEvent;
+
+import java.util.function.Consumer;
 
 final class Weapons {
 	private static final DeferredRegister.Items ITEMS = DeferredRegister.createItems("lobecorp");
@@ -111,7 +118,12 @@ final class Weapons {
 		ITEMS.registerItem(name + "_weapon", properties -> new Weapon(properties, damage, speed, reach));
 	}
 
-	static final class Weapon extends Item {
+	static final class Weapon extends Item implements GeoItem {
+		private final AnimatableInstanceCache cache = GeckoLibUtil.createInstanceCache(this);
+		@Override public AnimatableInstanceCache getAnimatableInstanceCache() { return cache; }
+		@Override public void registerControllers(AnimatableManager.ControllerRegistrar controllers) {}
+		@Override public void createGeoRenderer(Consumer<GeoRenderProvider> consumer) { consumer.accept(EquipmentRenderers.held(this)); }
+
 		Weapon(Properties properties, double damage, double speed, double reach) {
 			super(properties.stacksTo(1).fireResistant().attributes(modifiers(damage, speed, reach)));
 		}

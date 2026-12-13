@@ -26,7 +26,7 @@ import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredRegister;
 import net.neoforged.neoforge.registries.NeoForgeRegistries;
-import org.unitego.lobecorp.world.entity.combat.CombatData;
+import org.unitego.seedoflight.api.combat.CombatRelations;
 import org.unitego.seedoflight.api.combat.CombatAttributes;
 import org.unitego.seedoflight.api.combat.CombatResources;
 import org.unitego.seedoflight.api.combat.ResourceDamageEvent;
@@ -192,7 +192,7 @@ final class EquipmentEffects {
 			if (actor == null || actor.level() != level || !actor.isAlive() || actor.isSpectator()
 					|| key == null && (actor.getMainHandItem() != source || source.isEmpty())
 					|| !(level.getEntity(target) instanceof LivingEntity victim) || !victim.isAlive() || victim.isSpectator()
-					|| actor.isAlliedTo(victim) || CombatData.get(level.getServer()).allied(owner, target)
+					|| actor.isAlliedTo(victim) || CombatRelations.get(level.getServer()).allied(owner, target)
 					|| victim instanceof ServerPlayer other && !actor.canHarmPlayer(other)) return false;
 			float amount = CombatResources.resolve(victim, Map.of(channel, amounts.get(index++)));
 			if (amount > 0) {

@@ -23,7 +23,7 @@ import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredRegister;
 import net.neoforged.neoforge.registries.NeoForgeRegistries;
 import org.joml.Quaternionf;
-import org.unitego.lobecorp.world.entity.combat.CombatData;
+import org.unitego.seedoflight.api.combat.CombatRelations;
 import org.unitego.seedoflight.api.combat.EquipmentComponents;
 import org.unitego.seedoflight.api.combat.EquipmentDamageEvent;
 import org.unitego.seedoflight.api.hitbox.HitboxSweep;
@@ -254,7 +254,7 @@ final class Combo {
 			sweep = track.sweep((now - started) * rate, root);
 			bounds = sweep.bounds();
 		}
-		var relations = CombatData.get(level.getServer());
+		var relations = CombatRelations.get(level.getServer());
 		for (var target : level.getEntitiesOfClass(LivingEntity.class, bounds)) {
 			var previous = struck.get(target.getUUID());
 			if (previous != null && !previous.accepts(motion, now, rate)) continue;

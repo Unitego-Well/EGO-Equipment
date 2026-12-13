@@ -17,7 +17,7 @@ import net.neoforged.neoforge.event.tick.LevelTickEvent;
 import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredRegister;
 import net.neoforged.neoforge.registries.NeoForgeRegistries;
-import org.unitego.lobecorp.world.entity.combat.CombatData;
+import org.unitego.seedoflight.api.combat.CombatRelations;
 import org.unitego.seedoflight.api.combat.CombatResources;
 import org.unitego.seedoflight.api.combat.ResourceDamageEvent.Resource;
 import org.unitego.seedoflight.api.containment.WorkRisk.Channel;
@@ -77,7 +77,7 @@ final class Skills {
 		if (!(event.getLevel() instanceof ServerLevel level)) return;
 		var queue = level.getExistingDataOrNull(FLIGHTS);
 		if (queue == null || queue.isEmpty()) return;
-		var relations = CombatData.get(level.getServer());
+		var relations = CombatRelations.get(level.getServer());
 		for (int remaining = queue.size(); remaining > 0; remaining--) {
 			var flight = queue.removeFirst();
 			if (flight.advance(level, relations)) queue.addLast(flight);
@@ -111,7 +111,7 @@ final class Skills {
 			this.remaining = action.range;
 		}
 
-		boolean advance(ServerLevel level, CombatData relations) {
+		boolean advance(ServerLevel level, CombatRelations relations) {
 			if (!(level.getEntity(owner) instanceof ServerPlayer actor) || !actor.isAlive() || actor.isSpectator()) return false;
 			double distance = Math.min(remaining, action == LOVE ? 0.6 : action.speed);
 			remaining -= distance;
@@ -161,7 +161,7 @@ final class Skills {
 			return remaining > 1e-6;
 		}
 
-		private boolean allied(ServerPlayer actor, LivingEntity target, CombatData relations) {
+		private boolean allied(ServerPlayer actor, LivingEntity target, CombatRelations relations) {
 			return actor.isAlliedTo(target) || relations.allied(owner, target.getUUID());
 		}
 	}

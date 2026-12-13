@@ -15,7 +15,7 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.unitego.lobecorp.world.entity.combat.CombatData;
+import org.unitego.seedoflight.api.combat.CombatRelations;
 import org.unitego.seedoflight.api.combat.CombatAttributes;
 import org.unitego.seedoflight.api.containment.WorkRisk.Channel;
 
@@ -29,7 +29,7 @@ import static org.mockito.Mockito.*;
 class SkillFlightTest {
 	private final ServerLevel level = mock(ServerLevel.class);
 	private final ServerPlayer actor = mock(ServerPlayer.class);
-	private final CombatData relations = mock(CombatData.class);
+	private final CombatRelations relations = mock(CombatRelations.class);
 	private final DamageSource damage = mock(DamageSource.class);
 	private final UUID owner = UUID.randomUUID();
 	private final Vec3 forward = new Vec3(0, 0, 1);

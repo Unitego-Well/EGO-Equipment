@@ -2,6 +2,7 @@ package org.unitego.egoequipment;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.LivingEntity;
@@ -11,18 +12,14 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.IEventBus;
-import net.neoforged.neoforge.attachment.AttachmentType;
-import net.neoforged.neoforge.common.NeoForge;
-import net.neoforged.neoforge.event.tick.LevelTickEvent;
-import net.neoforged.neoforge.registries.DeferredHolder;
-import net.neoforged.neoforge.registries.DeferredRegister;
-import net.neoforged.neoforge.registries.NeoForgeRegistries;
+import org.joml.Quaternionf;
 import org.unitego.seedoflight.api.combat.CombatRelations;
 import org.unitego.seedoflight.api.combat.CombatResources;
 import org.unitego.seedoflight.api.combat.ResourceDamageEvent.Resource;
 import org.unitego.seedoflight.api.containment.WorkRisk.Channel;
+import org.unitego.seedoflight.api.transform.LcTransform;
+import org.unitego.seedoflight.api.virtual.VirtualSpace;
 
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -32,6 +29,8 @@ import java.util.Set;
 import java.util.UUID;
 
 final class Skills {
+	static final Identifier MAGIC_TRACE = Identifier.parse("ego_equipment:magic_trace");
+	static final Identifier STAR_TRACE = Identifier.parse("ego_equipment:star_trace");
 	record Action(int range, int speed, int windup, Channel channel, boolean pierce, boolean throughWalls, boolean dual) {}
 	static final Action MAGIC = new Action(60, 3, 1, Channel.EROSION, true, true, false);
 	static final Action WHITE = new Action(10, 10, 4, Channel.SPIRIT, false, false, true);
@@ -41,47 +40,40 @@ final class Skills {
 	static final Action LOVE = new Action(60, 1, 0, Channel.PHYSICS, false, false, false);
 	static final Action DAREDEVIL = new Action(4, 4, 3, Channel.PHYSICS, true, false, false);
 	static final Action GUARD = new Action(0, 0, 1, Channel.PHYSICS, false, false, false);
-	private static final DeferredRegister<AttachmentType<?>> TYPES = DeferredRegister.create(NeoForgeRegistries.Keys.ATTACHMENT_TYPES, "ego_equipment");
-	private static final DeferredHolder<AttachmentType<?>, AttachmentType<ArrayDeque<Flight>>> FLIGHTS = register();
-
-	private static DeferredHolder<AttachmentType<?>, AttachmentType<ArrayDeque<Flight>>> register() {
-		return TYPES.register("flights", () -> AttachmentType.builder(() -> new ArrayDeque<Flight>()).build());
-	}
 	static Action flight(int range, Channel channel) { return new Action(range, 10, 0, channel, false, false, false); }
 	static void init(IEventBus bus) {
-		TYPES.register(bus);
 		Combo.init(bus);
-		NeoForge.EVENT_BUS.addListener(Skills::tick);
 	}
 
 	static void cast(ServerPlayer actor, ItemStack source, Action action, float damage) {
 		if (action == GUARD || !actor.isAlive() || actor.isSpectator() || !(source.getItem() instanceof Weapons.Weapon weapon)
 				|| weapon.skill != action || damage <= 0) return;
-		var queue = actor.level().getData(FLIGHTS);
 		var origin = actor.getEyePosition();
 		var direction = actor.getLookAngle().normalize();
 		var plan = weapon.pattern.roll(actor, damage);
-		queue.add(new Flight(actor.getUUID(), action, plan, source, origin, direction));
+		launch(actor, new Flight(actor.getUUID(), action, plan, source, origin, direction));
 	}
 
 	static void stars(ServerPlayer actor, float damage, float yaw, float pitch, boolean spread) {
-		var queue = actor.level().getData(FLIGHTS);
 		int steps = spread ? 1 : 0;
 		for (int index = -steps; index <= steps; index++) {
 			var direction = Vec3.directionFromRotation(pitch + index * 22.5F, yaw);
-			queue.add(new Flight(actor.getUUID(), LOVE, AttackPattern.LOVE.roll(actor, damage), ItemStack.EMPTY, actor.getEyePosition(), direction));
+			launch(actor, new Flight(actor.getUUID(), LOVE, AttackPattern.LOVE.roll(actor, damage), ItemStack.EMPTY, actor.getEyePosition(), direction));
 		}
 	}
 
-	private static void tick(LevelTickEvent.Post event) {
-		if (!(event.getLevel() instanceof ServerLevel level)) return;
-		var queue = level.getExistingDataOrNull(FLIGHTS);
-		if (queue == null || queue.isEmpty()) return;
+	private static void launch(ServerPlayer actor, Flight flight) {
+		var level = actor.level();
 		var relations = CombatRelations.get(level.getServer());
-		for (int remaining = queue.size(); remaining > 0; remaining--) {
-			var flight = queue.removeFirst();
-			if (flight.advance(level, relations)) queue.addLast(flight);
-		}
+		var initial = new LcTransform(flight.start, new Quaternionf(), new Vec3(1, 1, 1));
+		int lifetime = (int) Math.ceil(flight.remaining / flight.step());
+		var object = VirtualSpace.of(level).spawn(initial, lifetime, VirtualSpace.whilePresent(level, actor), node -> {
+			if (!flight.advance(level, relations, actor)) return false;
+			node.moveTo(flight.start);
+			return true;
+		});
+		if (flight.action == MAGIC) object.track(MAGIC_TRACE, 64);
+		if (flight.action == LOVE) object.track(STAR_TRACE, 64);
 	}
 
 	private record Contact(LivingEntity target, double distance) {}
@@ -111,9 +103,15 @@ final class Skills {
 			this.remaining = action.range;
 		}
 
+		private double step() { return action == LOVE ? 0.6 : action.speed; }
+
 		boolean advance(ServerLevel level, CombatRelations relations) {
-			if (!(level.getEntity(owner) instanceof ServerPlayer actor) || !actor.isAlive() || actor.isSpectator()) return false;
-			double distance = Math.min(remaining, action == LOVE ? 0.6 : action.speed);
+			return level.getEntity(owner) instanceof ServerPlayer actor && advance(level, relations, actor);
+		}
+
+		private boolean advance(ServerLevel level, CombatRelations relations, ServerPlayer actor) {
+			if (!actor.isAlive() || actor.isSpectator()) return false;
+			double distance = Math.min(remaining, step());
 			remaining -= distance;
 			var end = start.add(direction.scale(distance));
 			if (!level.hasChunksAt(BlockPos.containing(start), BlockPos.containing(end)) || !level.getWorldBorder().isWithinBounds(BlockPos.containing(end))) return false;
@@ -156,7 +154,9 @@ final class Skills {
 				if (action == SPIKE) level.sendParticles(ParticleTypes.END_ROD, target.getX(), target.getY(), target.getZ(), 18, 0.2, 1, 0.2, 0.1);
 				if (!action.pierce) return false;
 			}
-			level.sendParticles(action == LOVE ? ParticleTypes.HEART : ParticleTypes.END_ROD, end.x, end.y, end.z, 2, 0.05, 0.05, 0.05, 0);
+			if (action != MAGIC && action != LOVE || remaining <= 1e-6) {
+				level.sendParticles(action == LOVE ? ParticleTypes.HEART : ParticleTypes.END_ROD, end.x, end.y, end.z, 2, 0.05, 0.05, 0.05, 0);
+			}
 			start = end;
 			return remaining > 1e-6;
 		}

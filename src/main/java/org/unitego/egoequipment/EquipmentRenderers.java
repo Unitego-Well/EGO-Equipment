@@ -4,6 +4,7 @@ import com.geckolib.animatable.client.GeoRenderProvider;
 import com.google.common.reflect.TypeToken;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.entity.player.AvatarRenderer;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
@@ -25,6 +26,7 @@ import org.unitego.seedoflight.api.client.CutRenderer;
 import org.unitego.seedoflight.api.client.GeoAssets;
 import org.unitego.seedoflight.api.client.PlayerPoses;
 import org.unitego.seedoflight.api.client.WearableRenderer;
+import org.unitego.seedoflight.api.virtual.VirtualSpace;
 import top.theillusivec4.curios.api.client.ICurioRenderer;
 
 import java.util.List;
@@ -65,8 +67,21 @@ public final class EquipmentRenderers {
 	}
 
 	@SubscribeEvent public static void release(ClientTickEvent.Post event) {
-		if (held == null) return;
 		var game = Minecraft.getInstance();
+		if (game.level != null && game.player != null && !game.isPaused() && !ModList.get().isLoaded("lobecorp")) {
+			var level = game.level;
+			long now = level.getGameTime();
+			for (var view : VirtualSpace.views(game.player)) {
+				if (!view.dimension().equals(level.dimension().identifier()) || now >= view.expires()) continue;
+				boolean star = Skills.STAR_TRACE.equals(view.type());
+				if (!star && !Skills.MAGIC_TRACE.equals(view.type())) continue;
+				var point = view.sample(now, 0);
+				if (level.isLoaded(BlockPos.containing(point))) {
+					level.addParticle(star ? ParticleTypes.HEART : ParticleTypes.END_ROD, point.x, point.y, point.z, 0, 0, 0);
+				}
+			}
+		}
+		if (held == null) return;
 		if (game.player == null || game.player.getMainHandItem() != held || game.player.getInventory().getSelectedSlot() != slot) {
 			held = null;
 		} else if (!game.options.keyAttack.isDown() || game.screen != null) {

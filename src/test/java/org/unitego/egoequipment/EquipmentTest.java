@@ -4,12 +4,15 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.HumanoidArm;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.common.NeoForge;
 import org.junit.jupiter.api.Test;
 import org.unitego.seedoflight.api.containment.GatherBlueprintsEvent;
 import org.unitego.seedoflight.api.containment.WorkRisk.Channel;
+import org.unitego.seedoflight.api.hitbox.BoxSize;
+import org.unitego.seedoflight.api.transform.LcTransform;
 import org.unitego.seedoflight.api.volume.util.SdfQueryUtil;
 
 import java.util.List;
@@ -20,8 +23,8 @@ import static org.junit.jupiter.api.Assertions.*;
 class EquipmentTest {
 	@Test void originalsAndMirrorsUseThePhysicalHandForEveryCombo() {
 		for (var action : Combo.Motion.values()) {
-			var right = new WeaponMotion(1, 0, 1, Optional.of(action), false).sample(action.begin);
-			var left = new WeaponMotion(1, 0, 1, Optional.of(action), true).sample(action.begin);
+			var right = new WeaponMotion(1, 0, 1, Optional.of(action), false, false).sample(action.begin);
+			var left = new WeaponMotion(1, 0, 1, Optional.of(action), true, false).sample(action.begin);
 			assertEquals(HumanoidArm.RIGHT, right.arm());
 			assertEquals(HumanoidArm.LEFT, left.arm());
 			assertTrue(right.pose().bones().containsKey("right_item"));
@@ -29,9 +32,21 @@ class EquipmentTest {
 			assertTrue(right.grip().matrix().isFinite());
 			assertTrue(left.grip().matrix().isFinite());
 		}
-		var guard = new WeaponMotion(1, 0, 1, Optional.empty(), false);
+		var guard = new WeaponMotion(1, 0, 1, Optional.empty(), false, false);
 		assertTrue(guard.sample(1).grip().matrix().isFinite());
 		assertTrue(guard.sample(10).grip().matrix().isFinite());
+	}
+	@Test void sweptContactsFollowTheHeldBoneAndRespectTheWindow() {
+		for (var motion : Combo.Motion.values()) {
+			if (motion == Combo.Motion.PUSH) continue;
+			var track = new WeaponMotion(1, 0, 1, Optional.of(motion), false, false);
+			var sweep = track.sweep(motion.begin + 1, LcTransform.identity());
+			var center = track.sample(motion.begin + 0.5).heldBox(LcTransform.identity(),
+					new BoxSize(1, 1, 1), 0).position();
+			assertNotNull(sweep.contact(AABB.ofSize(center, 0.5, 1, 0.5)), motion.name());
+			assertNull(sweep.contact(AABB.ofSize(center.add(20, 0, 0), 0.5, 1, 0.5)));
+			assertThrows(IllegalArgumentException.class, () -> track.sweep(motion.end + 2, LcTransform.identity()));
+		}
 	}
 	@Test void dailyRewardsResetAndLegacyStatusEffectsAreRegistered() {
 		var first = new EquipmentEffects.Daily(-1, 0).killed(10).killed(10);

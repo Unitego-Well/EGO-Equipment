@@ -8,6 +8,7 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
@@ -21,9 +22,12 @@ import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredRegister;
 import net.neoforged.neoforge.registries.NeoForgeRegistries;
+import org.joml.Quaternionf;
 import org.unitego.lobecorp.world.entity.combat.CombatData;
 import org.unitego.seedoflight.api.combat.EquipmentComponents;
 import org.unitego.seedoflight.api.combat.EquipmentDamageEvent;
+import org.unitego.seedoflight.api.hitbox.HitboxSweep;
+import org.unitego.seedoflight.api.transform.LcTransform;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -36,6 +40,7 @@ final class Combo {
 	static final DeferredHolder<AttachmentType<?>, AttachmentType<WeaponMotion>> VISUAL = TYPES.register("weapon_motion", WeaponMotion::type);
 	private final Map<UUID, Contact> struck = new HashMap<>();
 	private ItemStack source;
+	private HumanoidArm arm;
 	private ServerLevel level;
 	private int slot;
 	private long pressed = -1;
@@ -60,8 +65,8 @@ final class Combo {
 	}
 
 	enum Motion {
-		LIGHT(6, 9, 10, 1), SECOND(6, 10, 10, 1), THIRD(5, 10, 10, 1), HEAVY(1, 3, 6, 2),
-		PUSH(0, 1, 7, 0.25F), COUNTER(7, 10, 10, 2.5F), FOLLOW(10, 15, 15, 1),
+		LIGHT(7 / 1.2, 11 / 1.2, 10, 1), SECOND(7 / 1.2, 10, 10, 1), THIRD(5, 10, 10, 1), HEAVY(0, 2.5, 2.5, 2),
+		PUSH(0, 1, 7, 0.25F), COUNTER(13 / 1.8, 10, 10, 2.5F), FOLLOW(10, 15, 15, 1),
 		STAFF(11, 14, 16, 1), RETURN(5, 12, 21, 1), SPECIAL(29 / 2.4, 60 / 2.4, 180 / 2.4, 1);
 		final double begin;
 		final double end;
@@ -120,7 +125,8 @@ final class Combo {
 	}
 
 	private boolean bound(ServerPlayer player) {
-		return level == player.level() && source == player.getMainHandItem() && slot == player.getInventory().getSelectedSlot() && !source.isEmpty();
+		return level == player.level() && arm == player.getMainArm() && source == player.getMainHandItem()
+				&& slot == player.getInventory().getSelectedSlot() && !source.isEmpty();
 	}
 
 	private static Combo state(ServerPlayer player) {
@@ -129,6 +135,7 @@ final class Combo {
 		if (state != null) player.removeData(VISUAL);
 		var next = new Combo();
 		next.source = player.getMainHandItem();
+		next.arm = player.getMainArm();
 		next.slot = player.getInventory().getSelectedSlot();
 		next.level = player.level();
 		player.setData(STATE, next);
@@ -142,7 +149,7 @@ final class Combo {
 		state.pressed = -1;
 		state.counter = false;
 		state.guardUntil = state.level.getGameTime() + 20;
-		WeaponMotion.start(player, Optional.empty(), 1);
+		WeaponMotion.start(player, Optional.empty(), 1, false);
 		player.getCooldowns().addCooldown(state.source, 60);
 	}
 
@@ -174,7 +181,10 @@ final class Combo {
 				begin(player, counter ? Motion.COUNTER : Motion.PUSH);
 			} else if (motion != null) buffered = motion.next();
 			else if (((Weapons.Weapon) source.getItem()).skill == Skills.LOVE) begin(player, Motion.STAFF);
-			else pressed = now;
+			else {
+				pressed = now;
+				WeaponMotion.start(player, Optional.of(Motion.HEAVY), 1, true);
+			}
 		} else if (pressed >= 0) {
 			begin(player, now - pressed >= 10 ? Motion.HEAVY : Motion.LIGHT);
 			pressed = -1;
@@ -192,7 +202,7 @@ final class Combo {
 		pitch = player.getXRot();
 		var weapon = (Weapons.Weapon) source.getItem();
 		rate = Math.clamp(player.getAttributeValue(Attributes.ATTACK_SPEED) / weapon.speed, 0.25, 4);
-		WeaponMotion.start(player, Optional.of(next), rate);
+		WeaponMotion.start(player, Optional.of(next), rate, false);
 		float base = weapon.damage + source.getOrDefault(EquipmentComponents.REINFORCEMENT.get(), 0);
 		amount = EquipmentDamageEvent.apply(player, source, base * next.power);
 		if (next == Motion.PUSH) contact(player, started);
@@ -202,9 +212,9 @@ final class Combo {
 		long now = level.getGameTime();
 		if (pressed >= 0 && now - pressed > 200) pressed = -1;
 		if (motion == null) {
-			if (guardUntil <= now) {
+			if (guardUntil <= now && pressed < 0) {
 				player.removeData(VISUAL);
-				if (pressed < 0) player.removeData(STATE);
+				player.removeData(STATE);
 			}
 			return;
 		}
@@ -233,18 +243,26 @@ final class Combo {
 					motion == Motion.SECOND || motion == Motion.FOLLOW || motion == Motion.RETURN,
 					motion == Motion.HEAVY || motion == Motion.COUNTER));
 		}
-		var direction = motion == Motion.SPECIAL ? Vec3.directionFromRotation(pitch, yaw) : player.getLookAngle();
-		double range = motion == Motion.PUSH ? 0.3 : ((Weapons.Weapon) source.getItem()).reach;
-		var bounds = player.getBoundingBox().inflate(range);
+		HitboxSweep sweep = null;
+		var bounds = player.getBoundingBox().inflate(0.3);
+		if (motion != Motion.PUSH) {
+			var track = player.getExistingDataOrNull(VISUAL);
+			if (track == null || track.action().orElse(null) != motion || track.started() != started) return;
+			double scale = player.getScale();
+			var root = new LcTransform(player.position(), new Quaternionf().rotationY((float) Math.toRadians(-player.yBodyRot)),
+					new Vec3(scale, scale, scale));
+			sweep = track.sweep((now - started) * rate, root);
+			bounds = sweep.bounds();
+		}
 		var relations = CombatData.get(level.getServer());
 		for (var target : level.getEntitiesOfClass(LivingEntity.class, bounds)) {
 			var previous = struck.get(target.getUUID());
 			if (previous != null && !previous.accepts(motion, now, rate)) continue;
 			if (target == player || !target.isAlive() || target.isSpectator() || player.isAlliedTo(target)
 					|| relations.allied(player.getUUID(), target.getUUID()) || target instanceof ServerPlayer other && !player.canHarmPlayer(other)) continue;
-			var point = target.getBoundingBox().getCenter();
-			if (direction.dot(point.subtract(origin).normalize()) < 0.3 || !player.hasLineOfSight(target)) continue;
-			if (motion != Motion.PUSH && target.getBoundingBox().distanceToSqr(origin) > range * range) continue;
+			if (sweep == null ? player.getLookAngle().dot(target.getBoundingBox().getCenter().subtract(origin).normalize()) < 0.3
+					: sweep.contact(target.getBoundingBox()) == null) continue;
+			if (!player.hasLineOfSight(target)) continue;
 			struck.put(target.getUUID(), new Contact(previous == null ? 1 : previous.count + 1, now));
 			float before = target.getHealth();
 			if (amount > 0 && target.hurtServer(level, player.damageSources().playerAttack(player), amount)

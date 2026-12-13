@@ -18,11 +18,14 @@ import net.neoforged.fml.ModList;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.EntityRenderersEvent;
 import net.neoforged.neoforge.client.event.InputEvent;
+import net.neoforged.neoforge.client.event.RenderHandEvent;
 import net.neoforged.neoforge.client.network.ClientPacketDistributor;
 import net.neoforged.neoforge.client.network.event.RegisterClientPayloadHandlersEvent;
 import net.neoforged.neoforge.client.renderstate.RegisterRenderStateModifiersEvent;
 import org.unitego.seedoflight.api.client.CutRenderer;
+import org.unitego.seedoflight.api.client.FirstPersonHands;
 import org.unitego.seedoflight.api.client.GeoAssets;
 import org.unitego.seedoflight.api.client.PlayerPoses;
 import org.unitego.seedoflight.api.client.WearableRenderer;
@@ -37,6 +40,17 @@ public final class EquipmentRenderers {
 	private static final Identifier HEAVY_SLASH = Identifier.parse("ego_equipment:heavy_slash");
 	private static ItemStack held;
 	private static int slot;
+	private static FirstPersonHands hands;
+
+	@SubscribeEvent public static void layers(EntityRenderersEvent.AddLayers event) {
+		if (!ModList.get().isLoaded("lobecorp")) hands = new FirstPersonHands(event.getContext());
+	}
+
+	@SubscribeEvent public static void hand(RenderHandEvent event) {
+		var player = Minecraft.getInstance().player;
+		if (hands != null && player != null && player.hasData(Combo.VISUAL)) hands.submit(event, player);
+	}
+
 	@SubscribeEvent public static void poses(RegisterRenderStateModifiersEvent event) {
 		if (ModList.get().isLoaded("lobecorp")) return;
 		event.registerEntityModifier(new TypeToken<AvatarRenderer<?>>() {}, (entity, state) -> {

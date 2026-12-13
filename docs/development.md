@@ -2,7 +2,7 @@
 
 [返回模组首页](../README.md)
 
-Mod ID `ego_equipment`。Minecraft 26.1.2、NeoForge 26.1.2.130、JDK 25。依赖 SeedOfLight 0.1.8（同级源码或 Maven Local）、Curios 15.0.0 和 GeckoLib 5.5.3，不要求 EGO-Curios。`./gradlew classes test` 校验独立注册，开发入口为 `runClient` 和 `runServer`。
+Mod ID `ego_equipment`。Minecraft 26.1.2、NeoForge 26.1.2.130、JDK 25。依赖 SeedOfLight（同级源码或 Maven Local）、Curios 和 GeckoLib 5.5.3。光之种与 Curios 版本见 [gradle.properties](../gradle.properties)。不要求 EGO-Curios。`./gradlew classes test` 校验独立注册，开发入口为 `runClient` 和 `runServer`。
 
 ## 事件与蓝图
 

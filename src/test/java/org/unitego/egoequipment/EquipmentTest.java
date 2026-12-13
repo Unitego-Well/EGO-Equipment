@@ -25,9 +25,10 @@ class EquipmentTest {
 		}
 	}
 	@Test void arcIsAnOrientedShellAndDoesNotFillItsCenter() {
-		assertFalse(SdfQueryUtil.contains(Slash.SHAPE, Vec3.ZERO, 0));
-		assertTrue(Slash.ARC.size() > 20);
-		for (var point : Slash.ARC) assertTrue(SdfQueryUtil.contains(Slash.SHAPE, point, 0));
+		var arc = Slash.Visual.ARC;
+		assertFalse(SdfQueryUtil.contains(arc.program(), Vec3.ZERO, 0));
+		assertTrue(arc.samples().size() > 20);
+		for (var point : arc.samples()) assertTrue(SdfQueryUtil.contains(arc.program(), point, 0));
 		var slash = new Slash(Vec3.ZERO, 90, 0, false, true);
 		assertTrue(slash.placement().localToWorld(new Vec3(0, 0, 1)).x < -3);
 	}

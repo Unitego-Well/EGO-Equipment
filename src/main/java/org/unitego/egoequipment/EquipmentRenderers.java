@@ -4,6 +4,7 @@ import com.geckolib.animatable.client.GeoRenderProvider;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.HitResult;
@@ -25,13 +26,15 @@ import java.util.List;
 
 @EventBusSubscriber(modid = "ego_equipment", value = Dist.CLIENT)
 public final class EquipmentRenderers {
+	private static final Identifier SLASH = Identifier.parse("ego_equipment:slash");
+	private static final Identifier HEAVY_SLASH = Identifier.parse("ego_equipment:heavy_slash");
 	private static ItemStack held;
 	private static int slot;
 
 	@SubscribeEvent public static void effects(RegisterClientPayloadHandlersEvent event) {
 		if (ModList.get().isLoaded("lobecorp")) return;
 		event.register(Slash.TYPE, (slash, context) -> CutRenderer.show(Slash.Visual.ARC, slash.placement(),
-				slash.heavy() ? ParticleTypes.CRIT : ParticleTypes.END_ROD));
+				slash.heavy() ? ParticleTypes.CRIT : ParticleTypes.END_ROD, slash.heavy() ? HEAVY_SLASH : SLASH));
 	}
 
 	@SubscribeEvent public static void attack(InputEvent.InteractionKeyMappingTriggered event) {

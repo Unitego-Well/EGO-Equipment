@@ -1,0 +1,68 @@
+package org.unitego.egoequipment;
+
+import com.geckolib.animatable.GeoItem;
+import io.netty.buffer.ByteBuf;
+import net.minecraft.network.codec.ByteBufCodecs;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.HumanoidArm;
+import net.minecraft.world.entity.player.Player;
+import net.neoforged.neoforge.attachment.AttachmentType;
+import org.unitego.seedoflight.api.animation.PlayerClips;
+
+import java.util.List;
+import java.util.Optional;
+
+record WeaponMotion(long stack, long started, double speed, Optional<Combo.Motion> action, boolean left) {
+	private static final StreamCodec<ByteBuf, Combo.Motion> ACTION = ByteBufCodecs.STRING_UTF8.map(Combo.Motion::valueOf, Combo.Motion::name);
+	private static final StreamCodec<ByteBuf, WeaponMotion> CODEC = StreamCodec.composite(
+			ByteBufCodecs.VAR_LONG, WeaponMotion::stack, ByteBufCodecs.VAR_LONG, WeaponMotion::started,
+			ByteBufCodecs.DOUBLE, WeaponMotion::speed, ByteBufCodecs.optional(ACTION), WeaponMotion::action,
+			ByteBufCodecs.BOOL, WeaponMotion::left, WeaponMotion::new);
+
+	private static final class Clips {
+		static final PlayerClips MIMICRY = new PlayerClips(WeaponMotion.class, Identifier.parse("ego_equipment:mimicry_weapon"),
+				List.of("light_attack_1", "light_attack_2", "light_attack_3", "heavy_attack", "counter", "counter_follow_up",
+						"push", "guard_start", "guard_hold"));
+		static final PlayerClips STAFF = new PlayerClips(WeaponMotion.class, Identifier.parse("ego_equipment:love_and_hate"),
+				List.of("staff_double_strike1", "staff_double_strike2", "staff_to_pistol"));
+	}
+
+	static AttachmentType<WeaponMotion> type() {
+		return AttachmentType.builder(() -> new WeaponMotion(0, 0, 1, Optional.empty(), false)).sync(CODEC).build();
+	}
+
+	static void start(ServerPlayer player, Optional<Combo.Motion> action, double speed) {
+		long identity = GeoItem.getOrAssignId(player.getMainHandItem(), player.level());
+		player.setData(Combo.VISUAL, new WeaponMotion(identity, player.level().getGameTime(), speed, action,
+				player.getMainArm() == HumanoidArm.LEFT));
+	}
+
+	PlayerClips.Frame frame(Player player, float partial) {
+		var held = player.getMainHandItem();
+		if (!Combo.handles(held) || GeoItem.getId(held) != stack || left != (player.getMainArm() == HumanoidArm.LEFT)) return null;
+		double ticks = (player.level().getGameTime() - started + partial) * speed;
+		if (ticks < 0 || ticks >= (action.isEmpty() ? 20 : action.get().length)) return null;
+		return sample(ticks);
+	}
+
+	PlayerClips.Frame sample(double ticks) {
+		var arm = left ? HumanoidArm.LEFT : HumanoidArm.RIGHT;
+		if (action.isEmpty()) return ticks < 5 ? Clips.MIMICRY.sample("guard_start", arm, ticks / 20)
+				: Clips.MIMICRY.sample("guard_hold", arm, (ticks - 5) / 20);
+		double seconds = ticks / 20;
+		return switch (action.get()) {
+			case LIGHT -> Clips.MIMICRY.sample("light_attack_1", arm, seconds);
+			case SECOND -> Clips.MIMICRY.sample("light_attack_2", arm, seconds);
+			case THIRD -> Clips.MIMICRY.sample("light_attack_3", arm, seconds);
+			case HEAVY -> Clips.MIMICRY.sample("heavy_attack", arm, seconds);
+			case PUSH -> Clips.MIMICRY.sample("push", arm, seconds);
+			case COUNTER -> Clips.MIMICRY.sample("counter", arm, seconds);
+			case FOLLOW -> Clips.MIMICRY.sample("counter_follow_up", arm, seconds);
+			case STAFF -> Clips.STAFF.sample("staff_double_strike1", arm, seconds);
+			case RETURN -> Clips.STAFF.sample("staff_double_strike2", arm, seconds);
+			case SPECIAL -> Clips.STAFF.sample("staff_to_pistol", arm, seconds);
+		};
+	}
+}

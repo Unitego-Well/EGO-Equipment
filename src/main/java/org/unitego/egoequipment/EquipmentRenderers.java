@@ -1,11 +1,14 @@
 package org.unitego.egoequipment;
 
 import com.geckolib.animatable.client.GeoRenderProvider;
+import com.google.common.reflect.TypeToken;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.entity.player.AvatarRenderer;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.HitResult;
 import net.neoforged.api.distmarker.Dist;
@@ -17,8 +20,10 @@ import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.InputEvent;
 import net.neoforged.neoforge.client.network.ClientPacketDistributor;
 import net.neoforged.neoforge.client.network.event.RegisterClientPayloadHandlersEvent;
+import net.neoforged.neoforge.client.renderstate.RegisterRenderStateModifiersEvent;
 import org.unitego.seedoflight.api.client.CutRenderer;
 import org.unitego.seedoflight.api.client.GeoAssets;
+import org.unitego.seedoflight.api.client.PlayerPoses;
 import org.unitego.seedoflight.api.client.WearableRenderer;
 import top.theillusivec4.curios.api.client.ICurioRenderer;
 
@@ -30,6 +35,16 @@ public final class EquipmentRenderers {
 	private static final Identifier HEAVY_SLASH = Identifier.parse("ego_equipment:heavy_slash");
 	private static ItemStack held;
 	private static int slot;
+	@SubscribeEvent public static void poses(RegisterRenderStateModifiersEvent event) {
+		if (ModList.get().isLoaded("lobecorp")) return;
+		event.registerEntityModifier(new TypeToken<AvatarRenderer<?>>() {}, (entity, state) -> {
+			if (!(entity instanceof Player player)) return;
+			var motion = player.getExistingDataOrNull(Combo.VISUAL);
+			if (motion == null) return;
+			var frame = motion.frame(player, state.partialTick);
+			if (frame != null) state.setRenderData(PlayerPoses.FRAME, frame);
+		});
+	}
 
 	@SubscribeEvent public static void effects(RegisterClientPayloadHandlersEvent event) {
 		if (ModList.get().isLoaded("lobecorp")) return;

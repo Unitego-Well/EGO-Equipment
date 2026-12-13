@@ -27,11 +27,13 @@ import org.unitego.seedoflight.api.combat.EquipmentDamageEvent;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 final class Combo {
 	private static final DeferredRegister<AttachmentType<?>> TYPES = DeferredRegister.create(NeoForgeRegistries.Keys.ATTACHMENT_TYPES, "ego_equipment");
 	private static final DeferredHolder<AttachmentType<?>, AttachmentType<Combo>> STATE = TYPES.register("combo", () -> AttachmentType.builder(Combo::new).build());
+	static final DeferredHolder<AttachmentType<?>, AttachmentType<WeaponMotion>> VISUAL = TYPES.register("weapon_motion", WeaponMotion::type);
 	private final Map<UUID, Contact> struck = new HashMap<>();
 	private ItemStack source;
 	private ServerLevel level;
@@ -105,7 +107,10 @@ final class Combo {
 			if (!(event.getEntity() instanceof ServerPlayer player)) return;
 			var combo = player.getExistingDataOrNull(STATE);
 			if (combo == null) return;
-			if (!combo.bound(player) || !player.isAlive() || player.isSpectator()) player.removeData(STATE);
+			if (!combo.bound(player) || !player.isAlive() || player.isSpectator()) {
+				player.removeData(VISUAL);
+				player.removeData(STATE);
+			}
 			else combo.advance(player);
 		});
 	}
@@ -121,6 +126,7 @@ final class Combo {
 	private static Combo state(ServerPlayer player) {
 		var state = player.getExistingDataOrNull(STATE);
 		if (state != null && state.bound(player)) return state;
+		if (state != null) player.removeData(VISUAL);
 		var next = new Combo();
 		next.source = player.getMainHandItem();
 		next.slot = player.getInventory().getSelectedSlot();
@@ -136,6 +142,7 @@ final class Combo {
 		state.pressed = -1;
 		state.counter = false;
 		state.guardUntil = state.level.getGameTime() + 20;
+		WeaponMotion.start(player, Optional.empty(), 1);
 		player.getCooldowns().addCooldown(state.source, 60);
 	}
 
@@ -185,6 +192,7 @@ final class Combo {
 		pitch = player.getXRot();
 		var weapon = (Weapons.Weapon) source.getItem();
 		rate = Math.clamp(player.getAttributeValue(Attributes.ATTACK_SPEED) / weapon.speed, 0.25, 4);
+		WeaponMotion.start(player, Optional.of(next), rate);
 		float base = weapon.damage + source.getOrDefault(EquipmentComponents.REINFORCEMENT.get(), 0);
 		amount = EquipmentDamageEvent.apply(player, source, base * next.power);
 		if (next == Motion.PUSH) contact(player, started);
@@ -194,7 +202,10 @@ final class Combo {
 		long now = level.getGameTime();
 		if (pressed >= 0 && now - pressed > 200) pressed = -1;
 		if (motion == null) {
-			if (pressed < 0 && guardUntil <= now) player.removeData(STATE);
+			if (guardUntil <= now) {
+				player.removeData(VISUAL);
+				if (pressed < 0) player.removeData(STATE);
+			}
 			return;
 		}
 		double elapsed = (now - started) * rate;
@@ -205,7 +216,10 @@ final class Combo {
 		}
 		if (motion != Motion.PUSH && elapsed >= motion.begin && elapsed - rate < motion.end) contact(player, now);
 		if (elapsed >= motion.length) {
-			if (buffered == null) motion = null;
+			if (buffered == null) {
+				motion = null;
+				player.removeData(VISUAL);
+			}
 			else begin(player, buffered);
 		}
 	}

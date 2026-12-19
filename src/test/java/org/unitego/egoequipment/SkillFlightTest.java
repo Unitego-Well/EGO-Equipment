@@ -13,6 +13,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.damagesource.DamageSources;
+import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.border.WorldBorder;
@@ -61,6 +62,7 @@ class SkillFlightTest {
 		when(entity.getUUID()).thenReturn(UUID.randomUUID());
 		when(entity.getBoundingBox()).thenReturn(new AABB(-0.4, -1, distance, 0.4, 1, distance + 1));
 		when(entity.getPersistentData()).thenReturn(new CompoundTag());
+		when(entity.getAttribute(CombatAttributes.MAX_RATIONALITY)).thenReturn(mock(AttributeInstance.class));
 		when(entity.getAttributeValue(CombatAttributes.MAX_RATIONALITY)).thenReturn(20D);
 		when(entity.getAttributeValue(CombatAttributes.PHYSICAL)).thenReturn(1D);
 		when(entity.getAttributeValue(CombatAttributes.EROSION)).thenReturn(1D);

@@ -86,9 +86,9 @@ final class EquipmentEffects {
 		NeoForge.EVENT_BUS.addListener(EquipmentEffects::tick);
 		NeoForge.EVENT_BUS.addListener(EquipmentEffects::hurt);
 		NeoForge.EVENT_BUS.addListener(EquipmentEffects::daily);
-		NeoForge.EVENT_BUS.addListener((ResourceDamageEvent event) -> {
-			if (event.damage() > 0 && holding(event.target(), AttackPattern.CENSORED)) {
-				event.setDamage(event.damage() - Math.min(event.current(), event.damage()) * 0.4F);
+		NeoForge.EVENT_BUS.addListener((ResourceDamageEvent.Loss event) -> {
+			if (event.target().isAlive() && holding(event.target(), AttackPattern.CENSORED)) {
+				CombatResources.restore(event.target(), event.resource(), event.amount() * 0.4F);
 			}
 		});
 	}

@@ -219,6 +219,10 @@ final class Combo {
 			if (event.getAction() != PlayerInteractEvent.LeftClickBlock.Action.ABORT && !event.getEntity().isSpectator()
 					&& daredevil(event.getEntity().getMainHandItem())) event.setCanceled(true);
 		});
+		NeoForge.EVENT_BUS.addListener((PlayerInteractEvent.LeftClickBlock event) -> {
+			if (event.getAction() != PlayerInteractEvent.LeftClickBlock.Action.ABORT && !event.getEntity().isSpectator()
+					&& ParadiseSpike.handles(event.getEntity().getMainHandItem())) event.setCanceled(true);
+		});
 		NeoForge.EVENT_BUS.addListener((PlayerTickEvent.Post event) -> {
 			if (!(event.getEntity() instanceof ServerPlayer player)) return;
 			var combo = player.getExistingDataOrNull(STATE);
@@ -265,7 +269,8 @@ final class Combo {
 
 	static boolean handles(ItemStack stack) {
 		return stack.getItem() instanceof Weapons.Weapon weapon
-				&& (weapon.skill == Skills.GUARD || weapon.skill == Skills.LOVE || weapon.skill == Skills.DAREDEVIL);
+				&& (weapon.skill == Skills.GUARD || weapon.skill == Skills.LOVE
+				|| weapon.skill == Skills.DAREDEVIL || weapon.skill == Skills.SPIKE);
 	}
 
 	static boolean daredevil(ItemStack stack) {
@@ -359,6 +364,13 @@ final class Combo {
 		long now = level.getGameTime();
 		if (daredevil(source)) {
 			bladeInput(player, press, now);
+			return;
+		}
+		if (ParadiseSpike.handles(source)) {
+			if (press && lastPress != now && !player.getCooldowns().isOnCooldown(source)) {
+				lastPress = now;
+				ParadiseSpike.fire(player, source);
+			}
 			return;
 		}
 		if (!press) {
@@ -496,6 +508,7 @@ final class Combo {
 			return;
 		}
 		if (motion == null) {
+			if (lastPress == now && ParadiseSpike.handles(source)) return;
 			if (swingUntil > now || pressed >= 0 && now - pressed < PRESS_TIMEOUT) return;
 			if (guardUntil > now && player.isUsingItem() && player.getUseItem() == source) return;
 			if (continuation != null) {

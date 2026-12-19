@@ -36,7 +36,7 @@ final class Skills {
 	static final Action WHITE = new Action(10, 10, 4, Channel.SPIRIT, false, false, true);
 	static final Action BLACK = new Action(10, 10, 4, Channel.EROSION, false, false, true);
 	static final Action STAR = new Action(25, 10, 0, Channel.SPIRIT, true, false, false);
-	static final Action SPIKE = new Action(30, 30, 0, Channel.THE_SOUL, false, true, false);
+	static final Action SPIKE = new Action(30, 0, 0, Channel.THE_SOUL, false, true, false);
 	static final Action LOVE = new Action(60, 1, 0, Channel.PHYSICS, false, false, false);
 	static final Action DAREDEVIL = new Action(4, 0, 0, Channel.THE_SOUL, false, false, false);
 	static final Action GUARD = new Action(0, 0, 1, Channel.PHYSICS, false, false, false);
@@ -47,7 +47,7 @@ final class Skills {
 	}
 
 	static void cast(ServerPlayer actor, ItemStack source, Action action, float damage) {
-		if (action == GUARD || action == DAREDEVIL || !actor.isAlive() || actor.isSpectator() || !(source.getItem() instanceof Weapons.Weapon weapon)
+		if (action == GUARD || action == DAREDEVIL || action == SPIKE || !actor.isAlive() || actor.isSpectator() || !(source.getItem() instanceof Weapons.Weapon weapon)
 				|| weapon.skill != action || damage <= 0) return;
 		var origin = actor.getEyePosition();
 		var direction = actor.getLookAngle().normalize();
@@ -123,7 +123,7 @@ final class Skills {
 					remaining = 0;
 				}
 			}
-			double radius = action == SPIKE ? 2 : action == MAGIC ? 0.14 : action == LOVE ? 0.35 : 0.1;
+			double radius = action == MAGIC ? 0.14 : action == LOVE ? 0.35 : 0.1;
 			var candidates = level.getEntitiesOfClass(LivingEntity.class, new AABB(start, end).inflate(radius),
 					target -> target != actor && target.isAlive() && !target.isSpectator() && !struck.contains(target.getUUID())
 							&& (allied(actor, target, relations) ? action == LOVE
@@ -145,7 +145,6 @@ final class Skills {
 				float amount = plan.resolve(target, actor);
 				if (source.getItem() instanceof Weapons.Weapon weapon) EquipmentEffects.contact(actor, target, source, weapon.pattern, plan);
 				if (amount > 0) CombatShields.hurtResolved(level, target, actor.damageSources().indirectMagic(actor, actor), amount);
-				if (action == SPIKE) level.sendParticles(ParticleTypes.END_ROD, target.getX(), target.getY(), target.getZ(), 18, 0.2, 1, 0.2, 0.1);
 				if (!action.pierce) return false;
 			}
 			if (action != MAGIC && action != LOVE || remaining <= 1e-6) {

@@ -323,7 +323,7 @@ final class Weapons {
 		}
 
 		@Override public InteractionResult use(Level level, Player player, InteractionHand hand) {
-			if (skill == null || hand != InteractionHand.MAIN_HAND && !skill.dual()) return InteractionResult.PASS;
+			if (skill == null || skill == Skills.SPIKE || hand != InteractionHand.MAIN_HAND && !skill.dual()) return InteractionResult.PASS;
 			var stack = player.getItemInHand(hand);
 			if (!player.isAlive() || !allowed(player, stack) || player.isSpectator() || ResourceBreaks.preventsCombat(player)
 					|| player.getCooldowns().isOnCooldown(stack)) return InteractionResult.FAIL;
@@ -345,7 +345,7 @@ final class Weapons {
 		}
 
 		@Override public ItemUseAnimation getUseAnimation(ItemStack stack) {
-			if (skill == null || skill == Skills.DAREDEVIL) return ItemUseAnimation.NONE;
+			if (skill == null || skill == Skills.DAREDEVIL || skill == Skills.SPIKE) return ItemUseAnimation.NONE;
 			return skill == Skills.GUARD ? ItemUseAnimation.BLOCK : ItemUseAnimation.BOW;
 		}
 		@Override public boolean onDroppedByPlayer(ItemStack stack, Player player) {
@@ -356,7 +356,7 @@ final class Weapons {
 			if (skill == Skills.GUARD && entity instanceof ServerPlayer player) Combo.stopGuard(player, stack);
 		}
 		@Override public boolean releaseUsing(ItemStack stack, Level level, LivingEntity entity, int remaining) {
-			if (skill == null || skill == Skills.GUARD || skill == Skills.DAREDEVIL || !(entity instanceof ServerPlayer actor) || !actor.isAlive()
+			if (skill == null || skill == Skills.GUARD || skill == Skills.DAREDEVIL || skill == Skills.SPIKE || !(entity instanceof ServerPlayer actor) || !actor.isAlive()
 					|| !allowed(actor, stack) || actor.isSpectator() || ResourceBreaks.preventsCombat(actor) || actor.getCooldowns().isOnCooldown(stack) || actor.getItemInHand(actor.getUsedItemHand()) != stack
 					|| getUseDuration(stack, entity) - remaining < skill.windup()) return false;
 			cast(actor, stack);

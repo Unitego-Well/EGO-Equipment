@@ -50,6 +50,7 @@ public final class EquipmentRenderers {
 	private static final Identifier HEAVY_SLASH = Identifier.parse("ego_equipment:heavy_slash");
 	private static ItemStack held;
 	private static int slot;
+	private static int pressedAt;
 	private static FirstPersonHands hands;
 
 	@SubscribeEvent public static void reload(AddClientReloadListenersEvent event) {
@@ -138,10 +139,11 @@ public final class EquipmentRenderers {
 			return;
 		}
 		if (!event.isAttack() || game.hitResult == null) return;
-		if (blade) {
-			event.setSwingHand(false);
-			if (game.hitResult.getType() == HitResult.Type.BLOCK && game.gameMode != null) game.gameMode.stopDestroyBlock();
-		} else if (game.hitResult.getType() == HitResult.Type.BLOCK) return;
+		if (blade) event.setSwingHand(false);
+		if (game.hitResult.getType() == HitResult.Type.BLOCK) {
+			if (!blade && !ParadiseSpike.handles(game.player.getMainHandItem())) return;
+			if (game.gameMode != null) game.gameMode.stopDestroyBlock();
+		}
 		event.setCanceled(true);
 		press(game.player);
 	}
@@ -150,6 +152,7 @@ public final class EquipmentRenderers {
 		if (held != null) return;
 		held = player.getMainHandItem();
 		slot = player.getInventory().getSelectedSlot();
+		pressedAt = player.tickCount;
 		ClientPacketDistributor.sendToServer(new Combo.Edge(slot, true));
 	}
 
@@ -167,6 +170,17 @@ public final class EquipmentRenderers {
 			long now = level.getGameTime();
 			for (var view : VirtualSpace.views(game.player)) {
 				if (!view.dimension().equals(level.dimension().identifier()) || now >= view.expires()) continue;
+				if (ParadiseSpike.TRACE.equals(view.type())) {
+					var ground = view.sample(now, 0);
+					if (!level.isLoaded(BlockPos.containing(ground))) continue;
+					var random = level.getRandom();
+					for (int index = 0; index < 4; index++) {
+						level.addParticle(ParticleTypes.END_ROD, ground.x + random.nextGaussian() * 0.7,
+								ground.y + 0.1 + random.nextGaussian() * 0.05, ground.z + random.nextGaussian() * 0.7,
+								random.nextGaussian() * 0.01, random.nextGaussian() * 0.01, random.nextGaussian() * 0.01);
+					}
+					continue;
+				}
 				boolean star = Skills.STAR_TRACE.equals(view.type());
 				if (!star && !Skills.MAGIC_TRACE.equals(view.type())) continue;
 				var point = view.sample(now, 0);
@@ -183,6 +197,10 @@ public final class EquipmentRenderers {
 			ClientPacketDistributor.sendToServer(new Combo.Edge(slot, false));
 		} else if (!game.isPaused() && game.player.tickCount % 10 == 0 && Combo.daredevil(held)) {
 			ClientPacketDistributor.sendToServer(new Combo.Hold(slot));
+		} else if (ParadiseSpike.handles(held) && !game.isPaused() && game.isWindowActive()
+				&& game.player.tickCount != pressedAt && !game.player.isSpectator() && game.player.isAlive()) {
+			pressedAt = game.player.tickCount;
+			ClientPacketDistributor.sendToServer(new Combo.Edge(slot, true));
 		}
 	}
 

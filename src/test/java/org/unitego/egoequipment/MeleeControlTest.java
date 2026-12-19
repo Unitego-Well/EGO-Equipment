@@ -252,7 +252,7 @@ class MeleeControlTest {
 			var skill = item instanceof Weapons.Weapon weapon ? weapon.skill : null;
 			stack = new ItemStack(Holder.direct(item, DataComponentMap.EMPTY));
 			var attack = NeoForge.EVENT_BUS.post(new AttackEntityEvent(player, player));
-			assertEquals(skill == Skills.GUARD || skill == Skills.LOVE || skill == Skills.DAREDEVIL,
+			assertEquals(skill == Skills.GUARD || skill == Skills.LOVE || skill == Skills.DAREDEVIL || skill == Skills.SPIKE,
 					attack.isCanceled(), name);
 			if (skill == null && !crossbows.contains(name)) {
 				melee++;

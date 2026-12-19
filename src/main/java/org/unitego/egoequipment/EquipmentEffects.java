@@ -149,11 +149,6 @@ final class EquipmentEffects {
 				if (effect != null && effect.getDuration() < 100) owner.addEffect(new MobEffectInstance(HUNTING,
 						Math.min(100, effect.getDuration() + 10), effect.getAmplifier()));
 			}
-			case PARADISE -> {
-				float amount = owner.getRandom().nextInt(2, 5);
-				owner.heal(amount);
-				CombatResources.restore(owner, ResourceDamageEvent.Resource.SPIRIT, amount);
-			}
 			default -> {}
 		}
 		PeriodicDamage.apply(owner, target, pattern);

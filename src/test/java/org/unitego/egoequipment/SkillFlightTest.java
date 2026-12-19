@@ -17,13 +17,17 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.border.WorldBorder;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.network.PacketDistributor;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.unitego.seedoflight.api.combat.CombatAttachments;
 import org.unitego.seedoflight.api.combat.CombatRelations;
 import org.unitego.seedoflight.api.combat.CombatAttributes;
@@ -47,6 +51,7 @@ class SkillFlightTest {
 	@BeforeEach void setup() {
 		var sources = mock(DamageSources.class);
 		var border = mock(WorldBorder.class);
+		when(level.dimension()).thenReturn(Level.OVERWORLD);
 		when(level.getEntity(owner)).thenReturn(actor);
 		when(actor.isAlive()).thenReturn(true);
 		when(actor.damageSources()).thenReturn(sources);
@@ -62,6 +67,7 @@ class SkillFlightTest {
 		when(entity.isAlive()).thenReturn(true);
 		when(entity.level()).thenReturn(level);
 		when(entity.getUUID()).thenReturn(UUID.randomUUID());
+		when(entity.position()).thenReturn(new Vec3(0, -1, distance + 0.5));
 		when(entity.getBoundingBox()).thenReturn(new AABB(-0.4, -1, distance, 0.4, 1, distance + 1));
 		when(entity.getPersistentData()).thenReturn(new CompoundTag());
 		doReturn(EntityType.COW).when(entity).getType();
@@ -135,10 +141,24 @@ class SkillFlightTest {
 
 	@Test void magicRetainsTheOriginalAmountAndDoesNotHitOneEntityTwice() {
 		var crossing = target(2.8);
+		when(level.getGameTime()).thenReturn(120L);
+		when(crossing.getId()).thenReturn(37);
+		crossing.yBodyRot = 90;
 		candidates(crossing);
 		var flight = new Skills.Flight(owner, Skills.MAGIC, 13, Vec3.ZERO, forward);
-		assertTrue(flight.advance(level, relations));
-		assertTrue(flight.advance(level, relations));
+		try (var packets = mockStatic(PacketDistributor.class)) {
+			assertTrue(flight.advance(level, relations));
+			assertTrue(flight.advance(level, relations));
+			var sent = ArgumentCaptor.forClass(MagicBulletCutPayload.class);
+			packets.verify(() -> PacketDistributor.sendToPlayersTrackingEntityAndSelf(eq(crossing), sent.capture()));
+			packets.verifyNoMoreInteractions();
+			var cut = sent.getValue();
+			assertSame(Level.OVERWORLD, cut.dimension());
+			assertEquals(37, cut.entityId());
+			assertEquals(0, cut.origin().distanceTo(new Vec3(-0.5, 1, 0)), 1e-6);
+			assertEquals(0, cut.axis().distanceTo(new Vec3(1, 0, 0)), 1e-6);
+			assertEquals(180, cut.expiresAt());
+		}
 		verify(crossing).hurtServer(level, damage, 13);
 		verify(actor, never()).getMainHandItem();
 		verify(level, never()).clip(any());
@@ -159,9 +179,44 @@ class SkillFlightTest {
 		taken.setBaseValue(1.5);
 		when(enemy.getAttribute(CombatAttributes.DAMAGE_TAKEN)).thenReturn(taken);
 		when(enemy.getAttributeValue(CombatAttributes.EROSION_DEFENSE)).thenReturn(3D);
-		assertTrue(flight.advance(level, relations));
+		when(level.dimension()).thenReturn(Level.OVERWORLD);
+		try (var packets = mockStatic(PacketDistributor.class)) {
+			assertTrue(flight.advance(level, relations));
+		}
 		verify(enemy).hurtServer(level, damage, 9);
 		assertEquals(11, enemy.getPersistentData().getFloatOr("containment:rationality", -1));
+	}
+
+	@Test void magicSweepsBlockShapesOnceAcrossStepsAndKeepsTheBlockLocalAxis() {
+		var solid = new BlockPos(0, 0, 3);
+		var slab = new BlockPos(0, 0, 1);
+		when(level.dimension()).thenReturn(Level.NETHER);
+		when(level.getGameTime()).thenReturn(90L);
+		when(level.hasChunkAt(solid)).thenReturn(true);
+		when(level.hasChunkAt(slab)).thenReturn(true);
+		when(level.getBlockState(solid)).thenReturn(Blocks.STONE.defaultBlockState());
+		when(level.getBlockState(slab)).thenReturn(Blocks.OAK_SLAB.defaultBlockState());
+		var flight = new Skills.Flight(owner, Skills.MAGIC, 13, new Vec3(0.25, 0.75, 0.25), forward);
+		try (var packets = mockStatic(PacketDistributor.class)) {
+			assertTrue(flight.advance(level, relations));
+			assertTrue(flight.advance(level, relations));
+			var cut = new MagicBulletCutPayload(Level.NETHER, solid, 0, new Vec3(0.25, 0.75, 0.5), forward, 150);
+			packets.verify(() -> PacketDistributor.sendToPlayersNear(level, null, 0.5, 0.5, 3.5, 96, cut));
+			packets.verifyNoMoreInteractions();
+		}
+		verify(level, never()).clip(any());
+	}
+
+	@Test void magicBroadPhaseGrazeDoesNotCutOrDamageAnEntityOffAxis() {
+		var graze = target(1);
+		when(graze.getBoundingBox()).thenReturn(new AABB(0.1, -1, 1, 1, 1, 2));
+		candidates(graze);
+		var flight = new Skills.Flight(owner, Skills.MAGIC, 13, Vec3.ZERO, forward);
+		try (var packets = mockStatic(PacketDistributor.class)) {
+			assertTrue(flight.advance(level, relations));
+			packets.verifyNoInteractions();
+		}
+		verify(graze, never()).hurtServer(any(), any(), anyFloat());
 	}
 
 	@Test void unloadedPathsAndMissingCastersStopWithoutQueryingEntities() {

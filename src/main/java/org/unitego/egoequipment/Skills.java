@@ -12,6 +12,7 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.network.PacketDistributor;
 import org.joml.Quaternionf;
 import org.unitego.seedoflight.api.combat.ResourceBreaks;
 import org.unitego.seedoflight.api.combat.CombatRelations;
@@ -82,13 +83,14 @@ final class Skills {
 		if (flight.action == LOVE) object.track(STAR_TRACE, 64);
 	}
 
-	private record Contact(LivingEntity target, double distance) {}
+	private record Contact(LivingEntity target, Vec3 point, double distance) {}
 	static final class Flight {
 		private final UUID owner;
 		private final Action action;
 		private final Vec3 direction;
 		private final AttackPattern.Plan plan;
 		private final ItemStack source;
+		private final MagicBulletEffect bullet;
 		private final Set<UUID> struck = new HashSet<>();
 		private Vec3 start;
 		private double remaining;
@@ -104,6 +106,7 @@ final class Skills {
 			this.source = source;
 			this.start = origin;
 			this.direction = direction;
+			this.bullet = action == MAGIC ? new MagicBulletEffect(origin, direction) : null;
 			this.remaining = action.range;
 		}
 
@@ -126,16 +129,19 @@ final class Skills {
 					remaining = 0;
 				}
 			}
-			double radius = action == MAGIC ? 0.14 : action == LOVE ? 0.35 : 0.1;
-			var candidates = level.getEntitiesOfClass(LivingEntity.class, new AABB(start, end).inflate(radius),
+			double radius = action == MAGIC ? MagicBulletEffect.RADIUS : action == LOVE ? 0.35 : 0.1;
+			var sweep = new AABB(start, end).inflate(radius);
+			if (bullet != null) bullet.cutBlocks(level, start, end, sweep);
+			var candidates = level.getEntitiesOfClass(LivingEntity.class, sweep,
 					target -> target != actor && target.isAlive() && !target.isSpectator() && !struck.contains(target.getUUID())
 							&& (allied(actor, target, relations) ? action == LOVE
 							: !(target instanceof ServerPlayer player) || actor.canHarmPlayer(player)));
 			var contacts = new ArrayList<Contact>();
 			for (var target : candidates) {
-				var bounds = target.getBoundingBox().inflate(radius);
+				// 魔弹用球扫掠方块，实体接触取中心线与实际包围盒的交点。
+				var bounds = bullet == null ? target.getBoundingBox().inflate(radius) : target.getBoundingBox();
 				var point = bounds.contains(start) ? start : bounds.clip(start, end).orElse(null);
-				if (point != null) contacts.add(new Contact(target, start.distanceToSqr(point)));
+				if (point != null) contacts.add(new Contact(target, point, start.distanceToSqr(point)));
 			}
 			contacts.sort(Comparator.comparingDouble(Contact::distance));
 			for (var contact : contacts) {
@@ -145,9 +151,11 @@ final class Skills {
 					LoveAndHateStar.recover(target, plan.channels().getFirst(), plan.first());
 					continue;
 				}
+				var cut = bullet == null ? null : MagicBulletCutPayload.entity(level, target, contact.point, direction);
 				float amount = plan.resolve(target, actor);
 				if (source.getItem() instanceof Weapons.Weapon weapon) EquipmentEffects.contact(actor, target, source, weapon.pattern, plan);
 				if (amount > 0) CombatShields.hurtResolved(level, target, actor.damageSources().indirectMagic(actor, actor), amount);
+				if (cut != null) PacketDistributor.sendToPlayersTrackingEntityAndSelf(target, cut);
 				if (!action.pierce) return false;
 			}
 			if (action != MAGIC && action != LOVE || remaining <= 1e-6) {

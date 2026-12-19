@@ -3,6 +3,7 @@ package org.unitego.egoequipment;
 import com.geckolib.animatable.client.GeoRenderProvider;
 import com.google.common.reflect.TypeToken;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.entity.ThrownItemRenderer;
 import net.minecraft.client.renderer.entity.player.AvatarRenderer;
 import net.minecraft.core.BlockPos;
@@ -38,6 +39,7 @@ import org.unitego.seedoflight.api.client.FirstPersonHands;
 import org.unitego.seedoflight.api.client.GeoAssets;
 import org.unitego.seedoflight.api.client.PlayerPoses;
 import org.unitego.seedoflight.api.client.WearableRenderer;
+import org.unitego.seedoflight.api.client.pit.PitRendering;
 import org.unitego.seedoflight.api.virtual.VirtualSpace;
 import org.unitego.seedoflight.api.virtue.VirtueRequirements;
 import top.theillusivec4.curios.api.client.ICurioRenderer;
@@ -48,6 +50,7 @@ import java.util.List;
 public final class EquipmentRenderers {
 	private static final Identifier SLASH = Identifier.parse("ego_equipment:slash");
 	private static final Identifier HEAVY_SLASH = Identifier.parse("ego_equipment:heavy_slash");
+	private static final int WALL_BLUE = 0xFF299DFF;
 	private static ItemStack held;
 	private static int slot;
 	private static int pressedAt;
@@ -88,6 +91,19 @@ public final class EquipmentRenderers {
 		event.register(Daredevil.Approach.TYPE, (approach, context) -> approach.apply(context.player()));
 		event.register(Slash.TYPE, (slash, context) -> CutRenderer.show(Slash.Visual.ARC, slash.placement(),
 				slash.heavy() ? ParticleTypes.CRIT : ParticleTypes.END_ROD, slash.heavy() ? HEAVY_SLASH : SLASH));
+		boolean pits = PitRendering.enabled();
+		event.register(MagicBulletCutPayload.TYPE, (cut, context) -> {
+			if (pits && context.player().level() instanceof ClientLevel level) showCut(level, cut);
+		});
+	}
+
+	static void showCut(ClientLevel level, MagicBulletCutPayload cut) {
+		if (level.dimension() != cut.dimension() || cut.expiresAt() <= level.getGameTime()) return;
+		if (cut.entityId() == 0) {
+			PitRendering.block(level, cut.block(), cut.origin(), cut.axis(), MagicBulletEffect.RADIUS, cut.expiresAt(), WALL_BLUE);
+		} else {
+			PitRendering.entity(level, cut.entityId(), cut.origin(), cut.axis(), MagicBulletEffect.RADIUS, cut.expiresAt(), WALL_BLUE);
+		}
 	}
 
 	@SubscribeEvent public static void tooltip(ItemTooltipEvent event) {

@@ -198,6 +198,7 @@ final class Combo {
 			var registrar = event.registrar("1");
 			registrar.playToClient(Slash.TYPE, Slash.CODEC);
 			registrar.playToClient(Daredevil.Approach.TYPE, Daredevil.Approach.CODEC);
+			registrar.playToClient(MagicBulletCutPayload.TYPE, MagicBulletCutPayload.CODEC);
 			registrar.playToServer(Edge.TYPE, Edge.CODEC, (edge, context) -> {
 				if (context.player() instanceof ServerPlayer player) edge.accept(player);
 			});

@@ -21,7 +21,12 @@ import net.minecraft.world.item.component.ItemLore;
 import net.minecraft.world.item.equipment.ArmorType;
 import net.minecraft.world.item.equipment.EquipmentAssets;
 import net.minecraft.world.item.equipment.Equippable;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.attachment.AttachmentType;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.registries.DeferredHolder;
+import net.neoforged.neoforge.registries.NeoForgeRegistries;
 import net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent;
 import net.neoforged.neoforge.registries.DeferredItem;
 import net.neoforged.neoforge.registries.DeferredRegister;
@@ -31,7 +36,10 @@ import org.unitego.seedoflight.api.virtue.VirtueRequirements;
 import org.unitego.seedoflight.api.containment.EmployeeEquipmentEvent;
 import top.theillusivec4.curios.api.CurioAttributeModifiers;
 import top.theillusivec4.curios.api.CuriosApi;
+import top.theillusivec4.curios.api.CuriosDataComponents;
+import top.theillusivec4.curios.api.SlotAttribute;
 import top.theillusivec4.curios.api.SlotContext;
+import top.theillusivec4.curios.api.event.CurioAttributeModifierEvent;
 import top.theillusivec4.curios.api.type.capability.ICurioItem;
 
 import java.util.LinkedHashMap;
@@ -44,6 +52,9 @@ import static org.unitego.egoequipment.ArmorSuits.Grade.*;
 final class ArmorSuits {
 	private static final DeferredRegister.Items ITEMS = DeferredRegister.createItems("lobecorp");
 	static final Map<DeferredItem<Suit>, Identifier> MODELS = new LinkedHashMap<>();
+	private static final DeferredRegister<AttachmentType<?>> TYPES = DeferredRegister.create(NeoForgeRegistries.Keys.ATTACHMENT_TYPES, "ego_equipment");
+	static final DeferredHolder<AttachmentType<?>, AttachmentType<CurioAttributeModifiers>> ACTIVE = TYPES.register(
+			"active_suit", () -> AttachmentType.builder(() -> CurioAttributeModifiers.EMPTY).build());
 	private static final String SLOT = "ego_curios_suit";
 	static final List<ArmorType> PARTS = List.of(ArmorType.CHESTPLATE, ArmorType.LEGGINGS, ArmorType.BOOTS);
 
@@ -65,6 +76,10 @@ final class ArmorSuits {
 	}
 
 	static void init(IEventBus bus) {
+		TYPES.register(bus);
+		NeoForge.EVENT_BUS.addListener(EventPriority.LOWEST, (CurioAttributeModifierEvent event) -> {
+			if (event.getItemStack().getItem() instanceof Suit) event.clearModifiers();
+		});
 		suit("penitence", ZAYIN, 0.9, 0.8, 0.9, 2);
 		suit("soda", ZAYIN, 0.8, 1, 1, 2);
 		suit("wingbeat", ZAYIN, 0.8, 0.8, 1, 2);
@@ -214,7 +229,7 @@ final class ArmorSuits {
 			slot.setStackInSlot(0, ItemStack.EMPTY);
 			player.setItemInHand(event.hand(), equipped);
 		} else if (held.getItem() instanceof Suit suit && equipped.isEmpty()
-				&& suit.canEquip(new SlotContext(SLOT, wearer, 0, false, true), held)) {
+				&& suit.canEquipFromUse(new SlotContext(SLOT, wearer, 0, false, true), held)) {
 			slot.setStackInSlot(0, held.copyWithCount(1));
 			if (!player.isCreative()) held.shrink(1);
 		} else return;
@@ -235,15 +250,75 @@ final class ArmorSuits {
 		@Override
 		public CurioAttributeModifiers getDefaultCurioAttributeModifiers(ItemStack stack) { return modifiers; }
 
+		private static boolean primary(SlotContext context) {
+			return context.identifier().equals(SLOT) && context.index() == 0 && !context.cosmetic();
+		}
+
+		private static boolean current(SlotContext context, ItemStack stack) {
+			return CuriosApi.getCuriosInventory(context.entity()).flatMap(inventory -> inventory.getStacksHandler(SLOT))
+					.filter(handler -> handler.getStacks().getSlots() > 0 && handler.getStacks().getStackInSlot(0) == stack)
+					.isPresent();
+		}
+
 		@Override
 		public boolean canEquip(SlotContext context, ItemStack stack) {
-			return context.identifier().equals(SLOT) && context.index() == 0 && !context.cosmetic()
-					&& VirtueRequirements.NONE.forStack(stack).canUse(context.entity());
+			return primary(context) && (VirtueRequirements.NONE.forStack(stack).canUse(context.entity()) || current(context, stack));
 		}
 
 		@Override
 		public boolean canEquipFromUse(SlotContext context, ItemStack stack) {
-			return canEquip(context, stack);
+			return primary(context) && VirtueRequirements.NONE.forStack(stack).canUse(context.entity());
+		}
+
+		@Override
+		public void onEquip(SlotContext context, ItemStack previous, ItemStack stack) {
+			curioTick(context, stack);
+		}
+
+		@Override
+		public void curioTick(SlotContext context, ItemStack stack) {
+			if (!primary(context) || context.entity().level().isClientSide() || !current(context, stack)) return;
+			if (!VirtueRequirements.NONE.forStack(stack).canUse(context.entity())) {
+				update(context, CurioAttributeModifiers.EMPTY);
+				return;
+			}
+			var custom = CuriosDataComponents.getCurioAttributeModifiersOrEmpty(stack);
+			update(context, custom.modifiers().isEmpty() ? modifiers : custom);
+		}
+
+		@Override
+		public void onUnequip(SlotContext context, ItemStack next, ItemStack stack) {
+			if (primary(context) && !context.entity().level().isClientSide()) update(context, CurioAttributeModifiers.EMPTY);
+		}
+
+		private static void update(SlotContext context, CurioAttributeModifiers next) {
+			var wearer = context.entity();
+			var previous = wearer.getExistingDataOrNull(ACTIVE);
+			if (previous == next) return;
+			if (previous != null) {
+				previous.forEach(context, (attribute, modifier) -> {
+					if (attribute.value() instanceof SlotAttribute slot) {
+						CuriosApi.getCuriosInventory(wearer).ifPresent(handler -> handler.removeSlotModifier(slot.id(), modifier.id()));
+					} else {
+						var instance = wearer.getAttribute(attribute);
+						if (instance != null) instance.removeModifier(modifier.id());
+					}
+				});
+			}
+			if (next == CurioAttributeModifiers.EMPTY) {
+				if (previous != null) wearer.removeData(ACTIVE);
+				return;
+			}
+			next.forEach(context, (attribute, modifier) -> {
+				if (attribute.value() instanceof SlotAttribute slot) {
+					CuriosApi.getCuriosInventory(wearer).ifPresent(handler -> handler.addTransientSlotModifier(
+							slot.id(), modifier.id(), modifier.amount(), modifier.operation()));
+				} else {
+					var instance = wearer.getAttribute(attribute);
+					if (instance != null) instance.addOrUpdateTransientModifier(modifier);
+				}
+			});
+			wearer.setData(ACTIVE, next);
 		}
 	}
 }

@@ -4,6 +4,16 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.core.Holder;
+import net.minecraft.core.component.DataComponentMap;
+import top.theillusivec4.curios.api.CuriosApi;
+import top.theillusivec4.curios.api.type.ISlotType;
+import top.theillusivec4.curios.api.event.CurioAttributeModifierEvent;
+import top.theillusivec4.curios.api.type.capability.ICuriosItemHandler;
+import top.theillusivec4.curios.api.type.inventory.ICurioStacksHandler;
+import top.theillusivec4.curios.api.type.inventory.IDynamicStackHandler;
 import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.CustomData;
@@ -30,6 +40,7 @@ import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.when;
 
 class EquipmentTest {
@@ -93,6 +104,55 @@ class EquipmentTest {
 		when(wearer.getAttribute(VirtueType.FORTITUDE.attribute())).thenReturn(points);
 		points.setBaseValue(30);
 		assertTrue(suit.canEquipFromUse(primary, stack));
+	}
+
+	@Test void wornSuitLosesAndRegainsModifiersWithoutEjectionOrStacking() {
+		var suit = (ArmorSuits.Suit) BuiltInRegistries.ITEM.getValue(Identifier.parse("lobecorp:mimicry_suit"));
+		var wearer = mock(ServerPlayer.class);
+		when(wearer.level()).thenReturn(mock(ServerLevel.class));
+		var stack = new ItemStack(Holder.direct(suit, DataComponentMap.EMPTY));
+		var requirement = VirtueRequirements.fromLegacy(2, 0, 0, 0, 0);
+		var encoded = VirtueRequirements.CODEC.encodeStart(NbtOps.INSTANCE, requirement).getOrThrow();
+		stack.set(EquipmentComponents.REQUIREMENTS.get(), CustomData.of(encoded.asCompound().orElseThrow()));
+		var primary = new SlotContext("ego_curios_suit", wearer, 0, false, true);
+		var inventory = mock(ICuriosItemHandler.class);
+		var slot = mock(ICurioStacksHandler.class);
+		var stacks = mock(IDynamicStackHandler.class);
+		when(inventory.getStacksHandler(primary.identifier())).thenReturn(Optional.of(slot));
+		when(slot.getStacks()).thenReturn(stacks);
+		when(stacks.getSlots()).thenReturn(1);
+		when(stacks.getStackInSlot(0)).thenReturn(stack);
+		var points = new AttributeInstance(VirtueType.FORTITUDE.attribute(), ignored -> {});
+		var armor = new AttributeInstance(Attributes.ARMOR, ignored -> {});
+		when(wearer.getAttribute(VirtueType.FORTITUDE.attribute())).thenReturn(points);
+		when(wearer.getAttribute(Attributes.ARMOR)).thenReturn(armor);
+		var defaults = suit.getDefaultCurioAttributeModifiers(stack);
+		var event = NeoForge.EVENT_BUS.post(new CurioAttributeModifierEvent(stack, defaults));
+		assertTrue(event.build().modifiers().isEmpty());
+		var type = mock(ISlotType.class);
+		try (var api = mockStatic(CuriosApi.class); var types = mockStatic(ISlotType.class)) {
+			types.when(() -> ISlotType.get(primary.identifier())).thenReturn(type);
+			api.when(() -> CuriosApi.getCuriosInventory(wearer)).thenReturn(Optional.of(inventory));
+			points.setBaseValue(30);
+			suit.onEquip(primary, ItemStack.EMPTY, stack);
+			double equipped = armor.getValue();
+			assertTrue(equipped > 0);
+			when(wearer.getExistingDataOrNull(ArmorSuits.ACTIVE)).thenReturn(defaults);
+			suit.curioTick(primary, stack);
+			assertEquals(equipped, armor.getValue());
+			points.setBaseValue(29);
+			assertTrue(suit.canEquip(primary, stack));
+			assertFalse(suit.canEquipFromUse(primary, stack));
+			suit.curioTick(primary, stack);
+			assertEquals(0, armor.getValue());
+			when(wearer.getExistingDataOrNull(ArmorSuits.ACTIVE)).thenReturn(null);
+			points.setBaseValue(30);
+			suit.curioTick(primary, stack);
+			assertEquals(equipped, armor.getValue());
+			when(wearer.getExistingDataOrNull(ArmorSuits.ACTIVE)).thenReturn(defaults);
+			suit.onUnequip(primary, ItemStack.EMPTY, stack);
+			assertEquals(0, armor.getValue());
+		}
 	}
 
 	@Test void originalsAndMirrorsUseThePhysicalHandForEveryCombo() {

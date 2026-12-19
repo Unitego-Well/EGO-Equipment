@@ -198,7 +198,7 @@ final class EquipmentEffects {
 					|| !(level.getEntity(target) instanceof LivingEntity victim) || !victim.isAlive() || victim.isSpectator()
 					|| actor.isAlliedTo(victim) || CombatRelations.get(level.getServer()).allied(owner, target)
 					|| victim instanceof ServerPlayer other && !actor.canHarmPlayer(other)) return false;
-			float amount = CombatResources.resolve(victim, Map.of(channel, amounts.get(index++)));
+			float amount = CombatResources.resolve(victim, actor, Map.of(channel, amounts.get(index++)));
 			if (amount > 0) {
 				var damage = level.registryAccess().lookupOrThrow(Registries.DAMAGE_TYPE).getOrThrow(key == null ? REPEAT : PERIODIC);
 				CombatShields.hurtResolved(level, victim, new DamageSource(damage, actor, actor), amount);

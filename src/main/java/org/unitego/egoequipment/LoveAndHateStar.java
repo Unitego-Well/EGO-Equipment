@@ -124,7 +124,7 @@ final class LoveAndHateStar extends Projectile implements ItemSupplier {
 				continue;
 			}
 
-			float amount = CombatResources.resolve(target, Map.of(channel, damage));
+			float amount = CombatResources.resolve(target, owner, Map.of(channel, damage));
 			if (amount > 0) CombatShields.hurtResolved(level, target, damageSources().thrown(this, owner), amount);
 			discard();
 			return;

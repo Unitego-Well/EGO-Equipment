@@ -25,6 +25,7 @@ import net.minecraft.world.item.ItemUseAnimation;
 import net.minecraft.world.item.component.ItemAttributeModifiers;
 import net.minecraft.world.item.component.UseEffects;
 import net.minecraft.world.level.Level;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent;
@@ -193,17 +194,19 @@ final class Weapons {
 				for (var item : ITEMS.getEntries()) event.accept(item.get());
 			}
 		});
-		NeoForge.EVENT_BUS.addListener(Weapons::applyModifiers);
+		// 在光之种 HIGH 入伤倍率之前生成原始各段，后续命中按当刻属性结算。
+		NeoForge.EVENT_BUS.addListener(EventPriority.HIGHEST, Weapons::applyModifiers);
 	}
 
 	private static void applyModifiers(LivingIncomingDamageEvent event) {
 		var source = event.getSource();
+		if (source.getEntity() instanceof LivingEntity actor && actor != event.getEntity() && ResourceBreaks.preventsCombat(actor)) return;
 		if (event.getEntity() instanceof ServerPlayer defender && defender.getUseItem().getItem() instanceof Weapon guard
 				&& guard.skill == Skills.GUARD && defender.getTicksUsingItem() < 20 && !source.is(DamageTypeTags.BYPASSES_SHIELD)
 				&& source.getSourcePosition() != null && defender.getLookAngle().dot(source.getSourcePosition().subtract(defender.position())) > 0) {
 			if (event.getAmount() > 0) Combo.block(defender, event);
 		}
-		if (event.isCanceled()) return;
+		if (event.isCanceled() || CombatShields.resolved(event)) return;
 		if (source.getDirectEntity() instanceof FireworkRocketEntity rocket && source.is(DamageTypes.FIREWORKS)) {
 			EgoCrossbowItem.applyFireworkDamage(rocket, event);
 			return;
@@ -218,7 +221,7 @@ final class Weapons {
 		if (!Combo.handles(stack)) {
 			var base = EquipmentDamageEvent.apply(owner, stack, event.getAmount());
 			var plan = weapon.pattern().roll(owner, base);
-			CombatShields.setResolved(event, plan.resolve(event.getEntity()));
+			CombatShields.setResolved(event, plan.resolve(event.getEntity(), owner));
 			EquipmentEffects.contact(owner, event.getEntity(), stack, weapon.pattern(), plan);
 		}
 	}

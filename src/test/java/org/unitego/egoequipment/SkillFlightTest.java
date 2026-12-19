@@ -24,6 +24,7 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.unitego.seedoflight.api.combat.CombatAttachments;
 import org.unitego.seedoflight.api.combat.CombatRelations;
 import org.unitego.seedoflight.api.combat.CombatAttributes;
 import org.unitego.seedoflight.api.containment.WorkRisk.Channel;
@@ -142,6 +143,25 @@ class SkillFlightTest {
 		verify(actor, never()).getMainHandItem();
 		verify(level, never()).clip(any());
 		assertEquals(7, crossing.getPersistentData().getFloatOr("containment:rationality", -1));
+	}
+
+	@Test void magicUsesTheCasterAtImpactForBothHealthAndMind() {
+		var enemy = target(2.8);
+		candidates(enemy);
+		var flight = new Skills.Flight(owner, Skills.MAGIC, 10, Vec3.ZERO, forward);
+		var state = new CompoundTag();
+		state.putString("panic_type", "lobecorp:atrophied");
+		when(actor.getExistingDataOrNull(CombatAttachments.BREAK)).thenReturn(state);
+		when(actor.getExistingDataOrNull(CombatAttachments.RESOURCES)).thenReturn(new CombatAttachments.Balances(-1, 20, 20, 20));
+		when(actor.getAttribute(CombatAttributes.MAX_RATIONALITY)).thenReturn(mock(AttributeInstance.class));
+		when(actor.getAttributeValue(CombatAttributes.MAX_RATIONALITY)).thenReturn(20D);
+		var taken = new AttributeInstance(CombatAttributes.DAMAGE_TAKEN, ignored -> {});
+		taken.setBaseValue(1.5);
+		when(enemy.getAttribute(CombatAttributes.DAMAGE_TAKEN)).thenReturn(taken);
+		when(enemy.getAttributeValue(CombatAttributes.EROSION_DEFENSE)).thenReturn(3D);
+		assertTrue(flight.advance(level, relations));
+		verify(enemy).hurtServer(level, damage, 9);
+		assertEquals(11, enemy.getPersistentData().getFloatOr("containment:rationality", -1));
 	}
 
 	@Test void unloadedPathsAndMissingCastersStopWithoutQueryingEntities() {

@@ -32,7 +32,7 @@ enum AttackPattern {
 
 	record Plan(Map<Channel, Float> amounts, List<Float> later) {
 		int hits() { return amounts.size() + later.size(); }
-		float resolve(LivingEntity target) { return CombatResources.resolve(target, amounts); }
+		float resolve(LivingEntity target, LivingEntity owner) { return CombatResources.resolve(target, owner, amounts); }
 	}
 
 	private static Plan single(Channel color, float amount, int hits) {

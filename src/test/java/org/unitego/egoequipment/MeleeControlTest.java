@@ -13,10 +13,12 @@ import net.minecraft.server.ReloadableServerResources;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
+import net.minecraft.server.players.PlayerList;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.damagesource.DamageSources;
+import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlotGroup;
@@ -36,16 +38,21 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.attachment.AttachmentHolder;
 import net.neoforged.neoforge.attachment.AttachmentType;
 import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.common.damagesource.DamageContainer;
 import net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent;
+import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
+import net.neoforged.neoforge.event.tick.LevelTickEvent;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentMatchers;
 import org.unitego.seedoflight.api.combat.CombatAttachments;
 import org.unitego.seedoflight.api.combat.CombatAttributes;
 import org.unitego.seedoflight.api.combat.CombatRelations;
 import org.unitego.seedoflight.api.combat.CombatResources;
+import org.unitego.seedoflight.api.combat.CombatShields;
 import org.unitego.seedoflight.api.combat.EntitySkillCooldownClock;
 import org.unitego.seedoflight.api.combat.EquipmentComponents;
 import org.unitego.seedoflight.api.combat.ResourceDamageEvent.Resource;
@@ -149,6 +156,90 @@ class MeleeControlTest {
 		var visual = data.getExistingDataOrNull(Combo.VISUAL);
 		assertNotNull(visual);
 		return visual;
+	}
+
+	private DamageSource playerAttack() {
+		var source = mock(DamageSource.class);
+		when(source.getEntity()).thenReturn(player);
+		when(source.getDirectEntity()).thenReturn(player);
+		when(source.is(DamageTypes.PLAYER_ATTACK)).thenReturn(true);
+		return source;
+	}
+
+	private float melee(LivingEntity target, DamageSource source, float amount) {
+		var event = NeoForge.EVENT_BUS.post(new LivingIncomingDamageEvent(target, new DamageContainer(source, amount)));
+		assertFalse(event.isCanceled());
+		return event.getAmount();
+	}
+
+	@Test void nativeWeaponAndOrdinaryAttackEachApplyTheIncomingMultiplierOnce() {
+		var target = mock(LivingEntity.class);
+		var taken = new AttributeInstance(CombatAttributes.DAMAGE_TAKEN, ignored -> {});
+		taken.setBaseValue(0.5);
+		when(target.getAttribute(CombatAttributes.DAMAGE_TAKEN)).thenReturn(taken);
+		when(target.getAttributeValue(CombatAttributes.DAMAGE_TAKEN)).thenAnswer(call -> taken.getValue());
+		var source = playerAttack();
+		assertEquals(4, melee(target, source, 8));
+		when(target.getAttributeValue(CombatAttributes.PHYSICAL)).thenReturn(2D);
+		when(target.getAttributeValue(CombatAttributes.PHYSICAL_DEFENSE)).thenReturn(1D);
+		equip("detonating_baton");
+		assertEquals(7, melee(target, source, 8));
+		when(target.hurtServer(level, source, 7)).thenAnswer(call -> {
+			assertEquals(7, melee(target, source, 7));
+			return true;
+		});
+		assertTrue(CombatShields.hurtResolved(level, target, source, 7));
+	}
+
+	@Test void delayedMeleeUsesTheRawPlanAndTheMultiplierAtEachHit() {
+		equip("engulfing_dream");
+		var server = mock(MinecraftServer.class);
+		var players = mock(PlayerList.class);
+		var owner = UUID.randomUUID();
+		var victim = UUID.randomUUID();
+		var target = mock(LivingEntity.class);
+		var balances = new CompoundTag();
+		var taken = new AttributeInstance(CombatAttributes.DAMAGE_TAKEN, ignored -> {});
+		taken.setBaseValue(0.5);
+		when(level.getServer()).thenReturn(server);
+		when(server.getPlayerList()).thenReturn(players);
+		when(player.getUUID()).thenReturn(owner);
+		when(players.getPlayer(owner)).thenReturn(player);
+		when(level.getEntity(victim)).thenReturn(target);
+		when(target.getUUID()).thenReturn(victim);
+		when(target.isAlive()).thenReturn(true);
+		doReturn(EntityType.COW).when(target).getType();
+		when(target.level()).thenReturn(level);
+		when(target.getPersistentData()).thenReturn(balances);
+		when(target.getMainHandItem()).thenReturn(ItemStack.EMPTY);
+		when(target.getAttribute(CombatAttributes.DAMAGE_TAKEN)).thenReturn(taken);
+		when(target.getAttributeValue(CombatAttributes.DAMAGE_TAKEN)).thenAnswer(call -> taken.getValue());
+		when(target.getAttribute(CombatAttributes.MAX_RATIONALITY)).thenReturn(mock(AttributeInstance.class));
+		when(target.getAttributeValue(CombatAttributes.MAX_RATIONALITY)).thenReturn(20D);
+		when(target.getAttributeValue(CombatAttributes.SPIRIT)).thenReturn(1D);
+		var attachments = new AttachmentHolder() {};
+		when(level.getData(ArgumentMatchers.<Supplier<AttachmentType<Object>>>any())).thenAnswer(call -> {
+			Supplier<AttachmentType<Object>> type = call.getArgument(0);
+			return attachments.getData(type);
+		});
+		when(level.getExistingDataOrNull(ArgumentMatchers.<Supplier<AttachmentType<Object>>>any())).thenAnswer(call -> {
+			Supplier<AttachmentType<Object>> type = call.getArgument(0);
+			return attachments.getExistingDataOrNull(type);
+		});
+		try (var relations = mockStatic(CombatRelations.class)) {
+			var ledger = mock(CombatRelations.class);
+			relations.when(() -> CombatRelations.get(server)).thenReturn(ledger);
+			assertEquals(0, melee(target, playerAttack(), 4));
+			assertEquals(18, balances.getFloatOr("containment:rationality", -1));
+			taken.setBaseValue(1.5);
+			now++;
+			NeoForge.EVENT_BUS.post(new LevelTickEvent.Post(() -> true, level));
+			assertEquals(12, balances.getFloatOr("containment:rationality", -1));
+			taken.setBaseValue(1);
+			now++;
+			NeoForge.EVENT_BUS.post(new LevelTickEvent.Post(() -> true, level));
+			assertEquals(8, balances.getFloatOr("containment:rationality", -1));
+		}
 	}
 
 	@Test void nativeHitsAndMissesUseOnlyTheOriginalMeleeDefinitions() {

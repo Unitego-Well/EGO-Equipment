@@ -266,9 +266,11 @@ class MeleeControlTest {
 			assertEquals(crossbows.contains(name), item instanceof EgoCrossbowItem, name);
 			var skill = item instanceof Weapons.Weapon weapon ? weapon.skill : null;
 			stack = new ItemStack(Holder.direct(item, DataComponentMap.EMPTY));
+			// 只检查原版近战的消费，射击阶段由 ShootingTest 覆盖。
+			when(player.isUsingItem()).thenReturn(skill != null);
 			var attack = NeoForge.EVENT_BUS.post(new AttackEntityEvent(player, player));
-			assertEquals(skill == Skills.GUARD || skill == Skills.LOVE || skill == Skills.DAREDEVIL || skill == Skills.SPIKE,
-					attack.isCanceled(), name);
+			assertEquals(skill != null, attack.isCanceled(), name);
+			when(player.isUsingItem()).thenReturn(false);
 			if (skill == null && !crossbows.contains(name)) {
 				melee++;
 				halfSpeed();

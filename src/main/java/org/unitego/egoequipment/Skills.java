@@ -32,16 +32,17 @@ final class Skills {
 	private static final List<Channel> STAR_PRIORITY = List.of(Channel.THE_SOUL, Channel.EROSION, Channel.SPIRIT, Channel.PHYSICS);
 	static final Identifier MAGIC_TRACE = Identifier.parse("ego_equipment:magic_trace");
 	static final Identifier STAR_TRACE = Identifier.parse("ego_equipment:star_trace");
-	record Action(int range, int speed, int windup, Channel channel, boolean pierce, boolean throughWalls, boolean dual) {}
-	static final Action MAGIC = new Action(60, 3, 1, Channel.EROSION, true, true, false);
-	static final Action WHITE = new Action(10, 10, 4, Channel.SPIRIT, false, false, true);
-	static final Action BLACK = new Action(10, 10, 4, Channel.EROSION, false, false, true);
-	static final Action STAR = new Action(25, 10, 0, Channel.SPIRIT, true, false, false);
-	static final Action SPIKE = new Action(30, 0, 0, Channel.THE_SOUL, false, true, false);
-	static final Action LOVE = new Action(60, 1, 0, Channel.PHYSICS, false, false, false);
-	static final Action DAREDEVIL = new Action(4, 0, 0, Channel.THE_SOUL, false, false, false);
-	static final Action GUARD = new Action(0, 0, 1, Channel.PHYSICS, false, false, false);
-	static Action flight(int range, Channel channel) { return new Action(range, 10, 0, channel, false, false, false); }
+	enum Input { SHOT, AIM, COMBO }
+	record Action(int range, int speed, Input input, Channel channel, boolean pierce, boolean throughWalls, boolean dual) {}
+	static final Action MAGIC = new Action(60, 3, Input.AIM, Channel.EROSION, true, true, false);
+	static final Action WHITE = new Action(10, 10, Input.AIM, Channel.SPIRIT, false, false, true);
+	static final Action BLACK = new Action(10, 10, Input.AIM, Channel.EROSION, false, false, true);
+	static final Action STAR = new Action(25, 10, Input.SHOT, Channel.SPIRIT, true, false, false);
+	static final Action SPIKE = new Action(30, 0, Input.COMBO, Channel.THE_SOUL, false, true, false);
+	static final Action LOVE = new Action(60, 1, Input.COMBO, Channel.PHYSICS, false, false, false);
+	static final Action DAREDEVIL = new Action(4, 0, Input.COMBO, Channel.THE_SOUL, false, false, false);
+	static final Action GUARD = new Action(0, 0, Input.COMBO, Channel.PHYSICS, false, false, false);
+	static Action flight(int range, Channel channel) { return new Action(range, 10, Input.SHOT, channel, false, false, false); }
 	static void init(IEventBus bus) {
 		Combo.init(bus);
 		LoveAndHateStar.init(bus);

@@ -59,6 +59,9 @@ final class Combo {
 	static final int BUFFER_TICKS = 5;
 	private static final DeferredRegister<AttachmentType<?>> TYPES = DeferredRegister.create(NeoForgeRegistries.Keys.ATTACHMENT_TYPES, "ego_equipment");
 	static final DeferredHolder<AttachmentType<?>, AttachmentType<Combo>> STATE = TYPES.register("combo", () -> AttachmentType.builder(Combo::new).build());
+	static final DeferredHolder<AttachmentType<?>, AttachmentType<Shooting>> SHOOTING = TYPES.register("shooting",
+			() -> AttachmentType.builder(Shooting::new).build());
+	static final DeferredHolder<AttachmentType<?>, AttachmentType<ShootingMotion>> AIM = TYPES.register("shooting_motion", ShootingMotion::type);
 	static final DeferredHolder<AttachmentType<?>, AttachmentType<WeaponMotion>> VISUAL = TYPES.register("weapon_motion", WeaponMotion::type);
 	private final Map<UUID, Contact> struck = new HashMap<>();
 	private ItemStack source;
@@ -218,20 +221,35 @@ final class Combo {
 			registrar.playToServer(Miss.TYPE, Miss.CODEC, (miss, context) -> {
 				if (context.player() instanceof ServerPlayer player) miss.accept(player);
 			});
+			registrar.playToServer(Shooting.Trigger.TYPE, Shooting.Trigger.CODEC, (trigger, context) -> {
+				if (context.player() instanceof ServerPlayer player) trigger.accept(player);
+			});
 		});
 		NeoForge.EVENT_BUS.addListener(EventPriority.LOWEST, (AttackEntityEvent event) -> {
 			var player = event.getEntity();
+			var hand = Shooting.attackHand(player);
+			if (hand != null && !player.isSpectator()) {
+				event.setCanceled(true);
+				if (player instanceof ServerPlayer actor) Shooting.attack(actor, hand, false);
+				return;
+			}
 			var stack = player.getMainHandItem();
 			if (!(stack.getItem() instanceof Weapons.EgoWeapon weapon)) return;
 			if (handles(stack) || !weapon.allowed(player, stack)) event.setCanceled(true);
 			else if (weapon instanceof Weapons.Weapon melee && melee.nativeMelee && player instanceof ServerPlayer actor) swing(actor);
 		});
 		NeoForge.EVENT_BUS.addListener((PlayerInteractEvent.LeftClickBlock event) -> {
-			if (event.getAction() != PlayerInteractEvent.LeftClickBlock.Action.ABORT && !event.getEntity().isSpectator()
-					&& handles(event.getEntity().getMainHandItem())) event.setCanceled(true);
+			var player = event.getEntity();
+			if (event.getAction() == PlayerInteractEvent.LeftClickBlock.Action.ABORT || player.isSpectator()) return;
+			var stack = player.getMainHandItem();
+			var hand = Shooting.attackHand(player);
+			if (hand != null || handles(stack)) event.setCanceled(true);
+			if (hand != null && event.getAction() == PlayerInteractEvent.LeftClickBlock.Action.START
+					&& player instanceof ServerPlayer actor) Shooting.attack(actor, hand, false);
 		});
 		NeoForge.EVENT_BUS.addListener((PlayerTickEvent.Post event) -> {
 			if (!(event.getEntity() instanceof ServerPlayer player)) return;
+			Shooting.tick(player);
 			var combo = player.getExistingDataOrNull(STATE);
 			if (combo == null) return;
 			if (!canAct(player) || !combo.checkSource(player)) clear(player);
@@ -239,6 +257,7 @@ final class Combo {
 		});
 		NeoForge.EVENT_BUS.addListener((EntityLeaveLevelEvent event) -> {
 			if (!(event.getEntity() instanceof ServerPlayer player)) return;
+			Shooting.leave(player, event.getLevel());
 			var combo = player.getExistingDataOrNull(STATE);
 			if (combo != null && combo.level == event.getLevel()) clear(player);
 		});

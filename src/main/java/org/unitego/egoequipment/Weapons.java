@@ -325,7 +325,6 @@ final class Weapons {
 		final float damage;
 		final double speed;
 		final double reach;
-		private final int cooldown;
 		final VirtueRequirements requirements;
 
 		@Override public AttackPattern pattern() { return pattern; }
@@ -342,7 +341,6 @@ final class Weapons {
 			this.damage = (float) damage;
 			this.speed = speed;
 			this.reach = reach;
-			cooldown = Math.max(1, (int) Math.round(20 / speed));
 		}
 
 		@Override public InteractionResult useOn(UseOnContext context) {
@@ -370,42 +368,44 @@ final class Weapons {
 		}
 
 		@Override public InteractionResult use(Level level, Player player, InteractionHand hand) {
-			if (skill == null || skill == Skills.SPIKE || hand != InteractionHand.MAIN_HAND && !skill.dual()) return InteractionResult.PASS;
+			if (skill == null || skill == Skills.SPIKE || skill.input() == Skills.Input.SHOT
+					|| hand != InteractionHand.MAIN_HAND && !skill.dual()) return InteractionResult.PASS;
 			var stack = player.getItemInHand(hand);
+			if (skill.input() == Skills.Input.AIM && (stack.getItem() != this || Shooting.aimHand(player) != hand)) return InteractionResult.PASS;
 			if (!player.isAlive() || !allowed(player, stack) || player.isSpectator() || ResourceBreaks.preventsCombat(player)
 					|| player.getCooldowns().isOnCooldown(stack)) return InteractionResult.FAIL;
+			if (skill.input() == Skills.Input.AIM) return Shooting.aim(player, hand, stack);
 			if (ComboSkills.of(skill) != null) {
 				if (stack.getItem() != this || player.getMainHandItem() != stack) return InteractionResult.FAIL;
 				// 技能冷却由服务端持有。防御获准后由原版使用标志同步给本地玩家。
 				if (player instanceof ServerPlayer actor && !Combo.use(actor)) return InteractionResult.FAIL;
 				return skill == Skills.DAREDEVIL ? InteractionResult.CONSUME : InteractionResult.SUCCESS;
 			}
-			if (skill.windup() > 0) player.startUsingItem(hand);
-			else if (player instanceof ServerPlayer actor) cast(actor, stack);
-			return InteractionResult.SUCCESS;
+			return InteractionResult.PASS;
 		}
 
 		@Override public ItemUseAnimation getUseAnimation(ItemStack stack) {
-			if (skill == null || skill == Skills.DAREDEVIL || skill == Skills.SPIKE) return ItemUseAnimation.NONE;
-			return skill == Skills.GUARD ? ItemUseAnimation.BLOCK : ItemUseAnimation.BOW;
+			if (skill == Skills.GUARD) return ItemUseAnimation.BLOCK;
+			return skill == Skills.LOVE ? ItemUseAnimation.BOW : ItemUseAnimation.NONE;
 		}
 		@Override public boolean onDroppedByPlayer(ItemStack stack, Player player) {
 			return skill != Skills.DAREDEVIL || !Combo.locksWeapon(player, stack);
 		}
-		@Override public int getUseDuration(ItemStack stack, LivingEntity entity) { return skill == Skills.GUARD ? Combo.GUARD_TICKS : 72000; }
+		@Override public int getUseDuration(ItemStack stack, LivingEntity entity) {
+			if (skill != null && skill.input() == Skills.Input.AIM) return Integer.MAX_VALUE;
+			return skill == Skills.GUARD ? Combo.GUARD_TICKS : 72000;
+		}
 		@Override public void onStopUsing(ItemStack stack, LivingEntity entity, int remaining) {
-			if (skill == Skills.GUARD && entity instanceof ServerPlayer player) Combo.stopGuard(player, stack);
+			if (!(entity instanceof ServerPlayer player)) return;
+			if (skill == Skills.GUARD) Combo.stopGuard(player, stack);
+			if (skill != null && skill.input() == Skills.Input.AIM) Shooting.release(player, stack);
 		}
 		@Override public boolean releaseUsing(ItemStack stack, Level level, LivingEntity entity, int remaining) {
-			if (skill == null || ComboSkills.of(skill) != null || skill == Skills.SPIKE || !(entity instanceof ServerPlayer actor) || !actor.isAlive()
-					|| !allowed(actor, stack) || actor.isSpectator() || ResourceBreaks.preventsCombat(actor) || actor.getCooldowns().isOnCooldown(stack) || actor.getItemInHand(actor.getUsedItemHand()) != stack
-					|| getUseDuration(stack, entity) - remaining < skill.windup()) return false;
-			cast(actor, stack);
-			return true;
+			if (skill != null && skill.input() == Skills.Input.AIM && entity instanceof ServerPlayer player) Shooting.release(player, stack);
+			return false;
 		}
 
-		private void cast(ServerPlayer actor, ItemStack stack) {
-			actor.getCooldowns().addCooldown(stack, cooldown);
+		void shoot(ServerPlayer actor, ItemStack stack) {
 			float base = damage + stack.getOrDefault(EquipmentComponents.REINFORCEMENT.get(), 0);
 			Skills.cast(actor, stack, skill, EquipmentDamageEvent.apply(actor, stack, base));
 		}

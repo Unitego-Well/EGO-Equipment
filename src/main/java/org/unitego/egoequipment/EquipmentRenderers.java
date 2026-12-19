@@ -73,7 +73,7 @@ public final class EquipmentRenderers {
 
 	@SubscribeEvent public static void hand(RenderHandEvent event) {
 		var player = Minecraft.getInstance().player;
-		if (hands != null && player != null && player.hasData(Combo.VISUAL)) hands.submit(event, player);
+		if (hands != null && player != null && (player.hasData(Combo.VISUAL) || player.hasData(Combo.AIM))) hands.submit(event, player);
 	}
 
 	@SubscribeEvent public static void poses(RegisterRenderStateModifiersEvent event) {
@@ -81,8 +81,11 @@ public final class EquipmentRenderers {
 		event.registerEntityModifier(new TypeToken<AvatarRenderer<?>>() {}, (entity, state) -> {
 			if (!(entity instanceof Player player)) return;
 			var motion = player.getExistingDataOrNull(Combo.VISUAL);
-			if (motion == null) return;
-			var frame = motion.frame(player, state.partialTick);
+			var frame = motion == null ? null : motion.frame(player, state.partialTick);
+			if (frame == null) {
+				var aim = player.getExistingDataOrNull(Combo.AIM);
+				if (aim != null) frame = aim.frame(player, state.partialTick);
+			}
 			if (frame != null) state.setRenderData(PlayerPoses.FRAME, frame);
 		});
 	}
@@ -120,6 +123,11 @@ public final class EquipmentRenderers {
 	@SubscribeEvent public static void miss(PlayerInteractEvent.LeftClickEmpty event) {
 		if (ModList.get().isLoaded("lobecorp")) return;
 		var player = event.getEntity();
+		var hand = Shooting.attackHand(player);
+		if (hand != null) {
+			ShootingInput.press(player, hand);
+			return;
+		}
 		var stack = player.getMainHandItem();
 		if (!player.isSpectator() && stack.getItem() instanceof Weapons.Weapon weapon && weapon.nativeMelee) {
 			ClientPacketDistributor.sendToServer(new Combo.Miss(player.getInventory().getSelectedSlot()));
@@ -146,7 +154,8 @@ public final class EquipmentRenderers {
 	@SubscribeEvent public static void attack(InputEvent.InteractionKeyMappingTriggered event) {
 		if (event.isCanceled() || ModList.get().isLoaded("lobecorp")) return;
 		var game = Minecraft.getInstance();
-		if (game.player == null || game.player.isSpectator() || !Combo.handles(game.player.getMainHandItem())) return;
+		if (game.player == null || game.player.isSpectator() || ShootingInput.interact(game, event)) return;
+		if (!Combo.handles(game.player.getMainHandItem())) return;
 		var stack = game.player.getMainHandItem();
 		boolean use = Combo.handlesUse(stack);
 		if (use && event.isUseItem() && event.getHand() == InteractionHand.MAIN_HAND && game.gameMode != null) {
@@ -175,11 +184,17 @@ public final class EquipmentRenderers {
 		ClientPacketDistributor.sendToServer(new Combo.Edge(slot, true));
 	}
 
+	@SubscribeEvent public static void aiming(ClientTickEvent.Pre event) {
+		if (!ModList.get().isLoaded("lobecorp")) ShootingInput.aiming(Minecraft.getInstance());
+	}
+
 	@SubscribeEvent public static void release(ClientTickEvent.Post event) {
 		var game = Minecraft.getInstance();
+		if (ModList.get().isLoaded("lobecorp")) return;
+		ShootingInput.tick(game);
 		if (game.player == null || game.player.getMainHandItem() != guardPress || !game.options.keyUse.isDown()
 				|| game.screen != null || game.level == null) guardPress = null;
-		if (game.level != null && game.player != null && !game.isPaused() && !ModList.get().isLoaded("lobecorp")) {
+		if (game.level != null && game.player != null && !game.isPaused()) {
 			// Vanilla consumes attack clicks without starting an attack while using an item.
 			var player = game.player;
 			if (game.screen == null && game.options.keyAttack.isDown() && player.isUsingItem()

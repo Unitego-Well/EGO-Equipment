@@ -10,6 +10,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.entity.EquipmentSlotGroup;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.attributes.Attribute;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
@@ -41,11 +42,15 @@ import top.theillusivec4.curios.api.SlotAttribute;
 import top.theillusivec4.curios.api.SlotContext;
 import top.theillusivec4.curios.api.event.CurioAttributeModifierEvent;
 import top.theillusivec4.curios.api.type.capability.ICurioItem;
+import top.theillusivec4.curios.api.type.inventory.ICurioStacksHandler;
 
+import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 
 import static org.unitego.egoequipment.ArmorSuits.Grade.*;
 
@@ -59,8 +64,8 @@ final class ArmorSuits {
 	static final List<ArmorType> PARTS = List.of(ArmorType.CHESTPLATE, ArmorType.LEGGINGS, ArmorType.BOOTS);
 
 	enum Grade {
-		ZAYIN(3, 2, 1, 1.5, 0), TETH(6, 5, 2, 3, 0), HE(8, 6, 3, 6, 0.075),
-		WAW(9, 7, 4, 9, 0.15), ALEPH(10, 8, 4, 12, 0.3);
+		ZAYIN(3, 2, 1, 0.5, 0), TETH(6, 5, 2, 1, 0), HE(8, 6, 3, 2, 0.025),
+		WAW(9, 7, 4, 3, 0.05), ALEPH(10, 8, 4, 4, 0.1);
 
 		final double defense;
 		final double toughness;
@@ -78,7 +83,9 @@ final class ArmorSuits {
 	static void init(IEventBus bus) {
 		TYPES.register(bus);
 		NeoForge.EVENT_BUS.addListener(EventPriority.LOWEST, (CurioAttributeModifierEvent event) -> {
-			if (event.getItemStack().getItem() instanceof Suit) event.clearModifiers();
+			if (event.getItemStack().getItem() instanceof Suit) {
+				event.removeIf(event.getDefaultModifiers().modifiers()::contains);
+			}
 		});
 		suit("penitence", ZAYIN, 0.9, 0.8, 0.9, 2);
 		suit("soda", ZAYIN, 0.8, 1, 1, 2);
@@ -160,26 +167,18 @@ final class ArmorSuits {
 			ITEMS.registerItem(name + "_" + part.getName(), properties -> {
 				var modifiers = ItemAttributeModifiers.builder();
 				addPart(modifiers, part, Attributes.ARMOR, grade.byPart.get(part));
-				addPart(modifiers, part, Attributes.ARMOR_TOUGHNESS, grade.toughness / 3);
-				addPart(modifiers, part, Attributes.KNOCKBACK_RESISTANCE, grade.knockback / 3);
+				addPart(modifiers, part, Attributes.ARMOR_TOUGHNESS, grade.toughness);
+				addPart(modifiers, part, Attributes.KNOCKBACK_RESISTANCE, grade.knockback);
 				addPart(modifiers, part, CombatAttributes.PHYSICAL, resistance(part, physical, 1));
 				addPart(modifiers, part, CombatAttributes.SPIRIT, resistance(part, spirit, 1));
 				addPart(modifiers, part, CombatAttributes.EROSION, resistance(part, erosion, 1.5));
 				addPart(modifiers, part, CombatAttributes.SOUL, resistance(part, soul, 2));
-				return new Piece(describe(properties, name, grade).attributes(modifiers.build()), part);
+				return new Piece(describe(properties, name, grade), part, modifiers.build());
 			});
 		}
-		return ITEMS.registerItem(name + "_suit", properties -> {
-			var modifiers = CurioAttributeModifiers.builder();
-			add(modifiers, Attributes.ARMOR, grade.defense);
-			add(modifiers, Attributes.ARMOR_TOUGHNESS, grade.toughness);
-			add(modifiers, Attributes.KNOCKBACK_RESISTANCE, grade.knockback);
-			add(modifiers, CombatAttributes.PHYSICAL, physical - 1);
-			add(modifiers, CombatAttributes.SPIRIT, spirit - 1);
-			add(modifiers, CombatAttributes.EROSION, erosion - 1.5);
-			add(modifiers, CombatAttributes.SOUL, soul - 2);
-			return new Suit(describe(properties, name, grade), modifiers.build());
-		});
+		return ITEMS.registerItem(name + "_suit", properties -> new Suit(describe(properties, name, grade), name, grade,
+				Map.of(CombatAttributes.PHYSICAL, physical - 1, CombatAttributes.SPIRIT, spirit - 1,
+						CombatAttributes.EROSION, erosion - 1.5, CombatAttributes.SOUL, soul - 2)));
 	}
 
 	private static Item.Properties describe(Item.Properties properties, String name, Grade grade) {
@@ -197,22 +196,35 @@ final class ArmorSuits {
 		return (value - base) / 3 + offset;
 	}
 
-	private static void addPart(ItemAttributeModifiers.Builder builder, ArmorType part, Holder<Attribute> attribute, double value) {
-		var id = Identifier.fromNamespaceAndPath("lobecorp", "ego_armor/" + part.getName());
-		builder.add(attribute, new AttributeModifier(id, value, AttributeModifier.Operation.ADD_VALUE), EquipmentSlotGroup.bySlot(part.getSlot()));
+	private static void addPart(ItemAttributeModifiers.Builder builder, ArmorType part,
+	                            Holder<Attribute> attribute, double value) {
+		builder.add(attribute, new AttributeModifier(pieceId(part), value, AttributeModifier.Operation.ADD_VALUE),
+				EquipmentSlotGroup.bySlot(part.getSlot()));
+	}
+
+	private static Identifier pieceId(ArmorType part) {
+		return Identifier.fromNamespaceAndPath("lobecorp", "ego_armor/" + part.getName());
 	}
 
 	static final class Piece extends Item {
-		Piece(Properties properties, ArmorType type) {
-			super(properties.stacksTo(1).fireResistant().enchantable(9).setNoCombineRepair()
+		private final ArmorType type;
+		private final Identifier modifierId;
+		final ItemAttributeModifiers modifiers;
+
+		Piece(Properties properties, ArmorType type, ItemAttributeModifiers modifiers) {
+			super(properties.attributes(modifiers).stacksTo(1).fireResistant().enchantable(9).setNoCombineRepair()
 					.component(DataComponents.EQUIPPABLE, Equippable.builder(type.getSlot())
 							.setEquipSound(SoundEvents.ARMOR_EQUIP_IRON).setAsset(EquipmentAssets.IRON).build()));
+			this.type = type;
+			modifierId = pieceId(type);
+			this.modifiers = modifiers;
 		}
 	}
 
-	private static void add(CurioAttributeModifiers.Builder builder, Holder<Attribute> attribute, double value) {
-		if (value != 0) builder.addModifier(attribute, new AttributeModifier(
-				Identifier.fromNamespaceAndPath("lobecorp", "ego_suit"), value, AttributeModifier.Operation.ADD_VALUE));
+	private static void add(CurioAttributeModifiers.Builder builder, Identifier id,
+	                        Holder<Attribute> attribute, double value) {
+		if (value == 0) return;
+		builder.addModifier(attribute, new AttributeModifier(id, value, AttributeModifier.Operation.ADD_VALUE));
 	}
 
 	static void equip(EmployeeEquipmentEvent event) {
@@ -237,14 +249,26 @@ final class ArmorSuits {
 	}
 
 	static final class Suit extends Item implements ICurioItem, GeoItem {
+		private static final Identifier RESISTANCE = Identifier.fromNamespaceAndPath("lobecorp", "ego_suit_resistance");
+		private final Map<ArmorType, Identifier> bonuses = new EnumMap<>(ArmorType.class);
+		private final Map<Holder<Attribute>, Double> resistanceDeltas;
+		private final CurioAttributeModifiers modifiers;
 		private final AnimatableInstanceCache cache = GeckoLibUtil.createInstanceCache(this);
 		@Override public AnimatableInstanceCache getAnimatableInstanceCache() { return cache; }
 		@Override public void registerControllers(AnimatableManager.ControllerRegistrar controllers) {}
-		private final CurioAttributeModifiers modifiers;
 
-		Suit(Properties properties, CurioAttributeModifiers modifiers) {
+		Suit(Properties properties, String name, Grade grade, Map<Holder<Attribute>, Double> resistanceDeltas) {
 			super(properties.stacksTo(1).fireResistant());
-			this.modifiers = modifiers;
+			this.resistanceDeltas = resistanceDeltas;
+			var builder = CurioAttributeModifiers.builder();
+			for (var part : PARTS) {
+				var id = Identifier.fromNamespaceAndPath("lobecorp", name + "_" + part.getName() + "_suit_bonus");
+				bonuses.put(part, id);
+				add(builder, id, Attributes.ARMOR, grade.byPart.get(part));
+				add(builder, id, Attributes.ARMOR_TOUGHNESS, grade.toughness);
+				add(builder, id, Attributes.KNOCKBACK_RESISTANCE, grade.knockback);
+			}
+			modifiers = builder.build();
 		}
 
 		@Override
@@ -254,15 +278,15 @@ final class ArmorSuits {
 			return context.identifier().equals(SLOT) && context.index() == 0 && !context.cosmetic();
 		}
 
-		private static boolean current(SlotContext context, ItemStack stack) {
+		private static Optional<ICurioStacksHandler> current(SlotContext context, ItemStack stack) {
 			return CuriosApi.getCuriosInventory(context.entity()).flatMap(inventory -> inventory.getStacksHandler(SLOT))
-					.filter(handler -> handler.getStacks().getSlots() > 0 && handler.getStacks().getStackInSlot(0) == stack)
-					.isPresent();
+					.filter(handler -> handler.getStacks().getSlots() > 0 && handler.getStacks().getStackInSlot(0) == stack);
 		}
 
 		@Override
 		public boolean canEquip(SlotContext context, ItemStack stack) {
-			return primary(context) && (VirtueRequirements.NONE.forStack(stack).canUse(context.entity()) || current(context, stack));
+			return primary(context) && (VirtueRequirements.NONE.forStack(stack).canUse(context.entity())
+					|| current(context, stack).isPresent());
 		}
 
 		@Override
@@ -277,24 +301,74 @@ final class ArmorSuits {
 
 		@Override
 		public void curioTick(SlotContext context, ItemStack stack) {
-			if (!primary(context) || context.entity().level().isClientSide() || !current(context, stack)) return;
-			if (!VirtueRequirements.NONE.forStack(stack).canUse(context.entity())) {
-				update(context, CurioAttributeModifiers.EMPTY);
+			var wearer = context.entity();
+			if (!primary(context) || wearer.level().isClientSide()) return;
+			var handler = current(context, stack).orElse(null);
+			if (handler == null) return;
+			var active = handler.getActiveStates();
+			if ((active != null && !active.isEmpty() && !active.getFirst())
+					|| !VirtueRequirements.NONE.forStack(stack).canUse(wearer)) {
+				clear(context);
 				return;
 			}
+			var pieces = new ArrayList<Piece>(PARTS.size());
+			for (var part : PARTS) {
+				var equipped = wearer.getItemBySlot(part.getSlot());
+				if (equipped != null && equipped.getItem() instanceof Piece piece && piece.type == part) pieces.add(piece);
+			}
+			update(context, nativeModifiers(stack, pieces));
+			updateResistance(wearer, pieces);
+		}
+
+		private CurioAttributeModifiers nativeModifiers(ItemStack stack, List<Piece> pieces) {
 			var custom = CuriosDataComponents.getCurioAttributeModifiersOrEmpty(stack);
-			update(context, custom.modifiers().isEmpty() ? modifiers : custom);
+			if (!custom.modifiers().isEmpty()) return custom;
+			if (pieces.isEmpty()) return modifiers;
+			var entries = new ArrayList<>(modifiers.modifiers());
+			for (var piece : pieces) {
+				var id = bonuses.get(piece.type);
+				entries.removeIf(entry -> entry.modifier().id().equals(id));
+			}
+			return entries.isEmpty() ? CurioAttributeModifiers.EMPTY : new CurioAttributeModifiers(List.copyOf(entries), true);
+		}
+
+		private void updateResistance(LivingEntity wearer, List<Piece> pieces) {
+			// 光之种直接读取最终属性。只抵消已生效的旧分件加值，保留其他来源和原版乘算顺序。
+			resistanceDeltas.forEach((attribute, delta) -> {
+				var instance = wearer.getAttribute(attribute);
+				if (instance == null) return;
+				double amount = delta;
+				for (var piece : pieces) {
+					var legacy = instance.getModifier(piece.modifierId);
+					if (legacy != null) amount -= legacy.amount();
+				}
+				var previous = instance.getModifier(RESISTANCE);
+				if (amount == 0) {
+					if (previous != null) instance.removeModifier(RESISTANCE);
+				} else if (previous == null || previous.amount() != amount) {
+					instance.addOrUpdateTransientModifier(new AttributeModifier(RESISTANCE, amount,
+							AttributeModifier.Operation.ADD_VALUE));
+				}
+			});
 		}
 
 		@Override
 		public void onUnequip(SlotContext context, ItemStack next, ItemStack stack) {
-			if (primary(context) && !context.entity().level().isClientSide()) update(context, CurioAttributeModifiers.EMPTY);
+			if (primary(context) && !context.entity().level().isClientSide()) clear(context);
+		}
+
+		private void clear(SlotContext context) {
+			update(context, CurioAttributeModifiers.EMPTY);
+			for (var attribute : resistanceDeltas.keySet()) {
+				var instance = context.entity().getAttribute(attribute);
+				if (instance != null) instance.removeModifier(RESISTANCE);
+			}
 		}
 
 		private static void update(SlotContext context, CurioAttributeModifiers next) {
 			var wearer = context.entity();
 			var previous = wearer.getExistingDataOrNull(ACTIVE);
-			if (previous == next) return;
+			if (next.equals(previous)) return;
 			if (previous != null) {
 				previous.forEach(context, (attribute, modifier) -> {
 					if (attribute.value() instanceof SlotAttribute slot) {

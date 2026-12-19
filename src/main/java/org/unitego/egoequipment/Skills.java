@@ -15,7 +15,6 @@ import net.neoforged.bus.api.IEventBus;
 import org.joml.Quaternionf;
 import org.unitego.seedoflight.api.combat.CombatRelations;
 import org.unitego.seedoflight.api.combat.CombatResources;
-import org.unitego.seedoflight.api.combat.ResourceDamageEvent.Resource;
 import org.unitego.seedoflight.api.containment.WorkRisk.Channel;
 import org.unitego.seedoflight.api.transform.LcTransform;
 import org.unitego.seedoflight.api.virtual.VirtualSpace;
@@ -43,6 +42,7 @@ final class Skills {
 	static Action flight(int range, Channel channel) { return new Action(range, 10, 0, channel, false, false, false); }
 	static void init(IEventBus bus) {
 		Combo.init(bus);
+		LoveAndHateStar.init(bus);
 	}
 
 	static void cast(ServerPlayer actor, ItemStack source, Action action, float damage) {
@@ -122,7 +122,7 @@ final class Skills {
 					remaining = 0;
 				}
 			}
-			double radius = action == SPIKE ? 2 : action == DAREDEVIL ? 0.85 : action == MAGIC ? 0.14 : 0.1;
+			double radius = action == SPIKE ? 2 : action == DAREDEVIL ? 0.85 : action == MAGIC ? 0.14 : action == LOVE ? 0.35 : 0.1;
 			var candidates = level.getEntitiesOfClass(LivingEntity.class, new AABB(start, end).inflate(radius),
 					target -> target != actor && target.isAlive() && !target.isSpectator() && !struck.contains(target.getUUID())
 							&& (allied(actor, target, relations) ? action == LOVE
@@ -138,14 +138,7 @@ final class Skills {
 				var target = contact.target;
 				if (!struck.add(target.getUUID())) continue;
 				if (action == LOVE && allied(actor, target, relations)) {
-					damage.forEach((channel, amount) -> {
-						switch (channel) {
-							case PHYSICS -> target.heal(amount * 0.25F);
-							case EROSION -> target.heal(amount * 0.5F);
-							case SPIRIT -> CombatResources.restore(target, Resource.SPIRIT, amount * 0.5F);
-							case THE_SOUL -> CombatResources.restore(target, Resource.SOUL, amount * 0.5F);
-						}
-					});
+					damage.forEach((channel, amount) -> LoveAndHateStar.recover(target, channel, amount));
 					continue;
 				}
 				float amount = CombatResources.resolve(target, damage);

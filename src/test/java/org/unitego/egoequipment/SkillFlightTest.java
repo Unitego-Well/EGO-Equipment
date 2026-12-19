@@ -1,7 +1,14 @@
 package org.unitego.egoequipment;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.UUIDUtil;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.Identifier;
+import net.minecraft.util.ProblemReporter;
+import net.minecraft.world.level.storage.TagValueInput;
+import net.minecraft.world.level.storage.TagValueOutput;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.damagesource.DamageSource;
@@ -65,6 +72,43 @@ class SkillFlightTest {
 			Predicate<LivingEntity> filter = call.getArgument(2);
 			return List.of(ordered).stream().filter(filter).toList();
 		});
+	}
+
+	@Test void oldWeaponStarRetainsItsChannelAndHealedAllies() {
+		var type = LoveAndHateStar.TYPE.get();
+		assertSame(type, BuiltInRegistries.ENTITY_TYPE.getValue(Identifier.parse("lobecorp:love_and_hate_star")));
+		var problems = new ProblemReporter.Collector();
+		var data = TagValueOutput.createWithContext(problems, RegistryAccess.EMPTY);
+		data.putInt("remaining", 17);
+		data.putInt("channel", 3);
+		data.putFloat("damage", 6.5F);
+		data.store("healed", UUIDUtil.CODEC.listOf(), List.of(owner));
+		var star = new LoveAndHateStar(type, level);
+		star.readAdditionalSaveData(TagValueInput.create(problems, RegistryAccess.EMPTY, data.buildResult()));
+		var saved = TagValueOutput.createWithContext(problems, RegistryAccess.EMPTY);
+		star.addAdditionalSaveData(saved);
+		var result = saved.buildResult();
+		assertEquals(17, result.getIntOr("remaining", -1));
+		assertEquals(3, result.getIntOr("channel", -1));
+		assertEquals(6.5F, result.getFloatOr("damage", -1));
+		assertEquals(List.of(owner), result.read("healed", UUIDUtil.CODEC.listOf()).orElseThrow());
+	}
+
+	@Test void weaponStarGrazesAlliesOnceAndStopsOnAnEnemy() {
+		var ally = target(0.4);
+		var enemy = target(1.9);
+		when(ally.getBoundingBox()).thenReturn(new AABB(0.3, 0, 0.4, 1, 1, 1));
+		when(relations.allied(owner, ally.getUUID())).thenReturn(true);
+		candidates(enemy, ally);
+		var miss = mock(BlockHitResult.class);
+		when(miss.getType()).thenReturn(HitResult.Type.MISS);
+		when(level.clip(any())).thenReturn(miss);
+		var flight = new Skills.Flight(owner, Skills.LOVE, 8, Vec3.ZERO, forward);
+		assertTrue(flight.advance(level, relations));
+		assertTrue(flight.advance(level, relations));
+		assertFalse(flight.advance(level, relations));
+		verify(ally).heal(2F);
+		verify(enemy).hurtServer(level, damage, 8);
 	}
 
 	@Test void normalFlightStopsAtFirstNonAlliedContactAndHonorsWalls() {

@@ -3,6 +3,7 @@ package org.unitego.egoequipment;
 import com.geckolib.animatable.client.GeoRenderProvider;
 import com.google.common.reflect.TypeToken;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.entity.ThrownItemRenderer;
 import net.minecraft.client.renderer.entity.player.AvatarRenderer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
@@ -41,6 +42,12 @@ public final class EquipmentRenderers {
 	private static ItemStack held;
 	private static int slot;
 	private static FirstPersonHands hands;
+
+	@SubscribeEvent public static void register(EntityRenderersEvent.RegisterRenderers event) {
+		if (ModList.get().isLoaded("lobecorp")) return;
+		event.registerEntityRenderer(LoveAndHateStar.TYPE.get(),
+				context -> new ThrownItemRenderer<>(context, LoveAndHateStar.SIZE, true));
+	}
 
 	@SubscribeEvent public static void layers(EntityRenderersEvent.AddLayers event) {
 		if (!ModList.get().isLoaded("lobecorp")) hands = new FirstPersonHands(event.getContext());

@@ -85,7 +85,7 @@ public final class EquipmentRenderers {
 	@SubscribeEvent public static void tooltip(ItemTooltipEvent event) {
 		var stack = event.getItemStack();
 		if (event.getToolTip().isEmpty()) return;
-		if (stack.getItem() instanceof Weapons.Weapon weapon) {
+		if (stack.getItem() instanceof Weapons.EgoWeapon weapon) {
 			weapon.requirements(stack).addToTooltip(event.getToolTip()::add, event.getEntity(), false);
 		} else if (stack.getItem() instanceof ArmorSuits.Suit || stack.getItem() instanceof ArmorSuits.Piece) {
 			VirtueRequirements.NONE.forStack(stack).addToTooltip(event.getToolTip()::add, event.getEntity(), false);

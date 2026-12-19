@@ -15,6 +15,7 @@ import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.entity.EquipmentSlotGroup;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.projectile.FireworkRocketEntity;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.item.CreativeModeTabs;
@@ -38,6 +39,7 @@ import org.unitego.seedoflight.api.virtue.VirtueRequirements.Scale;
 import org.unitego.seedoflight.api.virtue.VirtueRequirements.Target;
 
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 import static org.unitego.seedoflight.api.containment.WorkRisk.Channel.*;
 
@@ -201,17 +203,23 @@ final class Weapons {
 				&& source.getSourcePosition() != null && defender.getLookAngle().dot(source.getSourcePosition().subtract(defender.position())) > 0) {
 			if (event.getAmount() > 0) Combo.block(defender, event);
 		}
-		if (event.isCanceled() || !source.is(DamageTypes.PLAYER_ATTACK) || !(source.getDirectEntity() instanceof ServerPlayer owner)) return;
+		if (event.isCanceled()) return;
+		if (source.getDirectEntity() instanceof FireworkRocketEntity rocket && source.is(DamageTypes.FIREWORKS)) {
+			EgoCrossbowItem.applyFireworkDamage(rocket, event);
+			return;
+		}
+		if (!source.is(DamageTypes.PLAYER_ATTACK) || !(source.getDirectEntity() instanceof ServerPlayer owner)) return;
 		var stack = owner.getMainHandItem();
-		if (stack.getItem() instanceof Weapon weapon && !weapon.allowed(owner, stack)) {
+		if (!(stack.getItem() instanceof EgoWeapon weapon)) return;
+		if (!weapon.allowed(owner, stack)) {
 			event.setCanceled(true);
 			return;
 		}
-		if (stack.getItem() instanceof Weapon weapon && !Combo.handles(stack)) {
+		if (!Combo.handles(stack)) {
 			var base = EquipmentDamageEvent.apply(owner, stack, event.getAmount());
-			var plan = weapon.pattern.roll(owner, base);
+			var plan = weapon.pattern().roll(owner, base);
 			CombatShields.setResolved(event, plan.resolve(event.getEntity()));
-			EquipmentEffects.contact(owner, event.getEntity(), stack, weapon.pattern, plan);
+			EquipmentEffects.contact(owner, event.getEntity(), stack, weapon.pattern(), plan);
 		}
 	}
 
@@ -222,12 +230,12 @@ final class Weapons {
 
 	private static void weapon(String name, String danger, double damage, double speed, double reach, AttackPattern pattern,
 	                           VirtueRequirements requirements) {
-		register(name, danger, damage, speed, reach, true, null, pattern, requirements);
+		weapon(name, danger, damage, speed, reach, null, pattern, requirements);
 	}
 
 	private static void crossbow(String name, String danger, double damage, double speed, double reach, AttackPattern pattern,
 	                             VirtueRequirements requirements) {
-		register(name, danger, damage, speed, reach, false, null, pattern, requirements);
+		register(name, danger, damage, speed, reach, properties -> new EgoCrossbowItem(properties, speed, pattern, requirements));
 	}
 
 	private static void weapon(String name, String danger, double damage, double speed, double reach, Skills.Action skill,
@@ -243,20 +251,20 @@ final class Weapons {
 
 	private static void weapon(String name, String danger, double damage, double speed, double reach, Skills.Action skill, AttackPattern pattern,
 	                           VirtueRequirements requirements) {
-		register(name, danger, damage, speed, reach, false, skill, pattern, requirements);
-	}
-
-	private static void register(String name, String danger, double damage, double speed, double reach, boolean nativeMelee,
-	                             Skills.Action skill, AttackPattern pattern, VirtueRequirements requirements) {
-		ITEMS.registerItem(name + "_weapon", properties -> {
-			properties.component(EquipmentComponents.DANGER_LEVEL.get(), danger);
+		register(name, danger, damage, speed, reach, properties -> {
 			if (skill == Skills.GUARD) {
 				// The guard already shares the melee speed modifier with attacks.
 				var defaults = UseEffects.DEFAULT;
 				properties.component(DataComponents.USE_EFFECTS, new UseEffects(defaults.canSprint(), defaults.interactVibrations(), 1));
 			}
-			return new Weapon(properties, damage, speed, reach, nativeMelee, skill, pattern, requirements);
+			return new Weapon(properties, damage, speed, reach, skill == null, skill, pattern, requirements);
 		});
+	}
+
+	private static void register(String name, String danger, double damage, double speed, double reach,
+	                             Function<Item.Properties, Item> factory) {
+		ITEMS.registerItem(name + "_weapon", properties -> factory.apply(properties.stacksTo(1).fireResistant()
+				.component(EquipmentComponents.DANGER_LEVEL.get(), danger).attributes(Weapon.modifiers(damage, speed, reach))));
 	}
 
 	private static VirtueRequirements twilight() {
@@ -267,7 +275,20 @@ final class Weapons {
 				.atLeast(Target.JUSTICE, Scale.EFFECTIVE_VALUE, 111).build();
 	}
 
-	static final class Weapon extends Item implements GeoItem {
+	interface EgoWeapon {
+		AttackPattern pattern();
+		VirtueRequirements requirements();
+
+		default VirtueRequirements requirements(ItemStack stack) {
+			return requirements().forStack(stack);
+		}
+
+		default boolean allowed(Player player, ItemStack stack) {
+			return requirements(stack).canUse(player);
+		}
+	}
+
+	static final class Weapon extends Item implements GeoItem, EgoWeapon {
 		private final AnimatableInstanceCache cache = GeckoLibUtil.createInstanceCache(this);
 		@Override public AnimatableInstanceCache getAnimatableInstanceCache() { return cache; }
 		@Override public void registerControllers(AnimatableManager.ControllerRegistrar controllers) {}
@@ -282,17 +303,12 @@ final class Weapons {
 		private final int cooldown;
 		final VirtueRequirements requirements;
 
-		VirtueRequirements requirements(ItemStack stack) {
-			return requirements.forStack(stack);
-		}
-
-		boolean allowed(Player player, ItemStack stack) {
-			return requirements(stack).canUse(player);
-		}
+		@Override public AttackPattern pattern() { return pattern; }
+		@Override public VirtueRequirements requirements() { return requirements; }
 
 		Weapon(Properties properties, double damage, double speed, double reach, boolean nativeMelee, Skills.Action skill,
 		       AttackPattern pattern, VirtueRequirements requirements) {
-			super(properties.stacksTo(1).fireResistant().attributes(modifiers(damage, speed, reach)));
+			super(properties);
 			this.nativeMelee = nativeMelee;
 			this.requirements = requirements;
 			this.skill = skill;

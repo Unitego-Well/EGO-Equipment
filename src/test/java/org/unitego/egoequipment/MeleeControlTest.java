@@ -115,12 +115,14 @@ class MeleeControlTest {
 		var crossbows = Set.of("screaming_wedge_weapon", "faint_aroma_weapon", "hypocrisy_weapon");
 		int melee = 0;
 		for (var item : BuiltInRegistries.ITEM) {
-			if (!(item instanceof Weapons.Weapon weapon)) continue;
+			if (!(item instanceof Weapons.EgoWeapon)) continue;
 			var name = BuiltInRegistries.ITEM.getKey(item).getPath();
+			assertEquals(crossbows.contains(name), item instanceof EgoCrossbowItem, name);
+			var skill = item instanceof Weapons.Weapon weapon ? weapon.skill : null;
 			stack = new ItemStack(Holder.direct(item, DataComponentMap.EMPTY));
 			var attack = NeoForge.EVENT_BUS.post(new AttackEntityEvent(player, player));
-			assertEquals(weapon.skill == Skills.GUARD || weapon.skill == Skills.LOVE, attack.isCanceled(), name);
-			if (weapon.skill == null && !crossbows.contains(name)) {
+			assertEquals(skill == Skills.GUARD || skill == Skills.LOVE, attack.isCanceled(), name);
+			if (skill == null && !crossbows.contains(name)) {
 				melee++;
 				halfSpeed();
 				tick(now + 5);

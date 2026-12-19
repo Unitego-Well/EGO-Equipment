@@ -56,9 +56,9 @@ class EquipmentTest {
 		}
 		int restricted = 0;
 		for (var item : items) {
-			if (!(item instanceof Weapons.Weapon weapon)) continue;
-			var encoded = VirtueRequirements.CODEC.encodeStart(NbtOps.INSTANCE, weapon.requirements).getOrThrow();
-			assertEquals(weapon.requirements, VirtueRequirements.CODEC.parse(NbtOps.INSTANCE, encoded).getOrThrow());
+			if (!(item instanceof Weapons.EgoWeapon weapon)) continue;
+			var encoded = VirtueRequirements.CODEC.encodeStart(NbtOps.INSTANCE, weapon.requirements()).getOrThrow();
+			assertEquals(weapon.requirements(), VirtueRequirements.CODEC.parse(NbtOps.INSTANCE, encoded).getOrThrow());
 			if (!weapon.allowed(player, stack)) restricted++;
 		}
 		assertEquals(43, restricted);
@@ -282,7 +282,9 @@ class EquipmentTest {
 		assertFalse(mods.isLoaded("ego_curios"));
 		assertFalse(mods.isLoaded("containment"));
 		var items = BuiltInRegistries.ITEM;
-		assertEquals(69, items.stream().filter(Weapons.Weapon.class::isInstance).count());
+		assertEquals(69, items.stream().filter(Weapons.EgoWeapon.class::isInstance).count());
+		assertEquals(66, items.stream().filter(Weapons.Weapon.class::isInstance).count());
+		assertEquals(3, items.stream().filter(EgoCrossbowItem.class::isInstance).count());
 		assertEquals(63, items.stream().filter(ArmorSuits.Suit.class::isInstance).count());
 		assertTrue(items.getOptional(Identifier.parse("lobecorp:magic_bullet_curios")).isEmpty());
 		assertTrue(NeoForge.EVENT_BUS.post(new GatherBlueprintsEvent()).defaults().isEmpty());

@@ -48,6 +48,8 @@ import static net.minecraft.world.entity.ai.attributes.AttributeModifier.Operati
 final class EquipmentEffects {
 	private static final DeferredRegister<MobEffect> EFFECTS = DeferredRegister.create(BuiltInRegistries.MOB_EFFECT, "lobecorp");
 	private static final DeferredRegister<AttachmentType<?>> DATA = DeferredRegister.create(NeoForgeRegistries.Keys.ATTACHMENT_TYPES, "lobecorp");
+	static final DeferredHolder<AttachmentType<?>, AttachmentType<Float>> CROSSBOW_DAMAGE = DATA.register("ego_crossbow_damage",
+			() -> AttachmentType.builder(() -> 0F).serialize(Codec.FLOAT.fieldOf("damage")).build());
 	private static final DeferredHolder<AttachmentType<?>, AttachmentType<Daily>> DAILY = DATA.register("ego_equipment",
 			() -> AttachmentType.builder(() -> new Daily(-1, 0)).serialize(Daily.CODEC.fieldOf("equipment")).build());
 	private static final DeferredHolder<AttachmentType<?>, AttachmentType<EquipmentEffects>> QUEUE = DATA.register("ego_followups",

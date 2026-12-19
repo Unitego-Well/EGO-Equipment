@@ -159,9 +159,9 @@ final class Combo {
 		NeoForge.EVENT_BUS.addListener(EventPriority.LOWEST, (AttackEntityEvent event) -> {
 			var player = event.getEntity();
 			var stack = player.getMainHandItem();
-			if (!(stack.getItem() instanceof Weapons.Weapon weapon)) return;
+			if (!(stack.getItem() instanceof Weapons.EgoWeapon weapon)) return;
 			if (handles(stack) || !weapon.allowed(player, stack)) event.setCanceled(true);
-			else if (weapon.nativeMelee && player instanceof ServerPlayer actor) swing(actor);
+			else if (weapon instanceof Weapons.Weapon melee && melee.nativeMelee && player instanceof ServerPlayer actor) swing(actor);
 		});
 		NeoForge.EVENT_BUS.addListener((PlayerTickEvent.Post event) -> {
 			if (!(event.getEntity() instanceof ServerPlayer player)) return;

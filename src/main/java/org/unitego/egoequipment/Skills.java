@@ -24,11 +24,11 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
 final class Skills {
+	private static final List<Channel> STAR_PRIORITY = List.of(Channel.THE_SOUL, Channel.EROSION, Channel.SPIRIT, Channel.PHYSICS);
 	static final Identifier MAGIC_TRACE = Identifier.parse("ego_equipment:magic_trace");
 	static final Identifier STAR_TRACE = Identifier.parse("ego_equipment:star_trace");
 	record Action(int range, int speed, int windup, Channel channel, boolean pierce, boolean throughWalls, boolean dual) {}
@@ -51,15 +51,20 @@ final class Skills {
 				|| weapon.skill != action || damage <= 0) return;
 		var origin = actor.getEyePosition();
 		var direction = actor.getLookAngle().normalize();
-		var plan = weapon.pattern.roll(actor, damage);
+		var plan = weapon.pattern.roll(actor, source, damage);
+		if (plan.hits() == 0) return;
 		launch(actor, new Flight(actor.getUUID(), action, plan, source, origin, direction));
 	}
 
 	static void stars(ServerPlayer actor, float damage, float yaw, float pitch, boolean spread) {
-		int steps = spread ? 1 : 0;
-		for (int index = -steps; index <= steps; index++) {
-			var direction = Vec3.directionFromRotation(pitch + index * 22.5F, yaw);
-			launch(actor, new Flight(actor.getUUID(), LOVE, AttackPattern.LOVE.roll(actor, damage), ItemStack.EMPTY, actor.getEyePosition(), direction));
+		var types = AttackPattern.LOVE.types(actor.getMainHandItem());
+		if (types == null || damage <= 0) return;
+		for (float offset : spread ? List.of(0F, -22.5F, 22.5F) : List.of(0F)) {
+			var direction = Vec3.directionFromRotation(pitch + offset, yaw);
+			var colors = types.select(actor.getRandom());
+			var color = STAR_PRIORITY.stream().filter(colors::contains).findFirst().orElseThrow();
+			var plan = new AttackPattern.Plan(List.of(color), damage, List.of());
+			launch(actor, new Flight(actor.getUUID(), LOVE, plan, ItemStack.EMPTY, actor.getEyePosition(), direction));
 		}
 	}
 
@@ -82,7 +87,6 @@ final class Skills {
 		private final UUID owner;
 		private final Action action;
 		private final Vec3 direction;
-		private final Map<Channel, Float> damage;
 		private final AttackPattern.Plan plan;
 		private final ItemStack source;
 		private final Set<UUID> struck = new HashSet<>();
@@ -90,7 +94,7 @@ final class Skills {
 		private double remaining;
 
 		Flight(UUID owner, Action action, float damage, Vec3 origin, Vec3 direction) {
-			this(owner, action, new AttackPattern.Plan(Map.of(action.channel, damage), List.of()), ItemStack.EMPTY, origin, direction);
+			this(owner, action, new AttackPattern.Plan(List.of(action.channel), damage, List.of()), ItemStack.EMPTY, origin, direction);
 		}
 
 		Flight(UUID owner, Action action, AttackPattern.Plan plan, ItemStack source, Vec3 origin, Vec3 direction) {
@@ -98,7 +102,6 @@ final class Skills {
 			this.action = action;
 			this.plan = plan;
 			this.source = source;
-			this.damage = plan.amounts();
 			this.start = origin;
 			this.direction = direction;
 			this.remaining = action.range;
@@ -139,7 +142,7 @@ final class Skills {
 				var target = contact.target;
 				if (!struck.add(target.getUUID())) continue;
 				if (action == LOVE && allied(actor, target, relations)) {
-					damage.forEach((channel, amount) -> LoveAndHateStar.recover(target, channel, amount));
+					LoveAndHateStar.recover(target, plan.channels().getFirst(), plan.first());
 					continue;
 				}
 				float amount = plan.resolve(target, actor);

@@ -121,7 +121,7 @@ final class ParadiseSpike {
 		float soul = CombatResources.balance(target, Resource.SOUL);
 		float shield = CombatShields.remaining(target, Channel.THE_SOUL);
 		var damageType = target.getAttribute(CombatAttributes.MAX_SOUL) == null ? SOUL : COMPENSATION;
-		float remainder = AttackPattern.PARADISE.roll(owner, amount).resolve(target, owner);
+		float remainder = AttackPattern.PARADISE.roll(owner, source, amount).resolve(target, owner);
 		boolean hurt = remainder > 0 && CombatShields.hurtResolved(owner.level(), target,
 				owner.damageSources().source(damageType, owner, owner), remainder);
 		float remainingSoul = CombatResources.balance(target, Resource.SOUL);

@@ -133,7 +133,7 @@ final class EquipmentEffects {
 		if (plan.hits() == 0 || !target.isAlive()) return;
 		var level = owner.level();
 		if (!plan.later().isEmpty()) {
-			level.getData(QUEUE).chains.add(new Chain(owner.getUUID(), target.getUUID(), stack, plan.amounts().keySet().iterator().next(),
+			level.getData(QUEUE).chains.add(new Chain(owner.getUUID(), target.getUUID(), stack, plan.channels(),
 					plan.later(), level.getGameTime() + 1));
 		}
 		switch (pattern) {
@@ -158,16 +158,16 @@ final class EquipmentEffects {
 		private final UUID owner;
 		private final UUID target;
 		private final ItemStack source;
-		private final Channel channel;
+		private final List<Channel> channels;
 		private final List<Float> amounts;
 		private long next;
 		private int index;
 
-		Chain(UUID owner, UUID target, ItemStack source, Channel channel, List<Float> amounts, long next) {
+		Chain(UUID owner, UUID target, ItemStack source, List<Channel> channels, List<Float> amounts, long next) {
 			this.owner = owner;
 			this.target = target;
 			this.source = source;
-			this.channel = channel;
+			this.channels = channels;
 			this.amounts = amounts;
 			this.next = next;
 		}
@@ -180,7 +180,7 @@ final class EquipmentEffects {
 					|| !(level.getEntity(target) instanceof LivingEntity victim) || !victim.isAlive() || victim.isSpectator()
 					|| actor.isAlliedTo(victim) || CombatRelations.get(level.getServer()).allied(owner, target)
 					|| victim instanceof ServerPlayer other && !actor.canHarmPlayer(other)) return false;
-			float amount = CombatResources.resolve(victim, actor, Map.of(channel, amounts.get(index++)));
+			float amount = CombatResources.resolve(victim, actor, AttackPattern.Plan.amounts(channels, amounts.get(index++)));
 			if (amount > 0) {
 				var damage = level.registryAccess().lookupOrThrow(Registries.DAMAGE_TYPE).getOrThrow(REPEAT);
 				CombatShields.hurtResolved(level, victim, new DamageSource(damage, actor, actor), amount);

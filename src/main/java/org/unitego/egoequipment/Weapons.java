@@ -5,6 +5,7 @@ import com.geckolib.animatable.client.GeoRenderProvider;
 import com.geckolib.animatable.instance.AnimatableInstanceCache;
 import com.geckolib.animatable.manager.AnimatableManager;
 import com.geckolib.util.GeckoLibUtil;
+import net.minecraft.core.Holder;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerPlayer;
@@ -20,13 +21,18 @@ import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemInstance;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.ItemUseAnimation;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.ItemAttributeModifiers;
 import net.minecraft.world.item.component.UseEffects;
+import net.minecraft.world.item.context.UseOnContext;
+import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.level.Level;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.common.ItemAbility;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent;
 import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
@@ -59,9 +65,9 @@ final class Weapons {
 		weapon("wingbeat", "zayin", 6, 1.6, 3,
 				VirtueRequirements.NONE);
 		weapon("comprehension_teth", "teth", 6, 1.6, 3, AttackPattern.BLACK,
-				VirtueRequirements.NONE);
+				new WeaponTool(Items.IRON_SWORD, 2), VirtueRequirements.NONE);
 		weapon("comprehension_he", "he", 6, 1.6, 3, AttackPattern.BLACK,
-				VirtueRequirements.NONE);
+				new WeaponTool(Items.IRON_SWORD, 4), VirtueRequirements.NONE);
 		weapon("fourth_match_flame", "teth", 25, 5, 3, Skills.flight(12, PHYSICS),
 				VirtueRequirements.NONE);
 		weapon("solitude", "teth", 2.5, 0.667, 3, Skills.flight(7, SPIRIT),
@@ -79,7 +85,7 @@ final class Weapons {
 		weapon("red_eyes", "teth", 8, 1.6, 3,
 				VirtueRequirements.NONE);
 		weapon("red_eyes_tachi", "teth", 8, 1.6, 3, AttackPattern.HUNTING,
-				VirtueRequirements.NONE);
+				new WeaponTool(Items.IRON_SWORD, 2), VirtueRequirements.NONE);
 		weapon("horn", "teth", 7, 1.2, 4,
 				VirtueRequirements.NONE);
 		weapon("wrist_cutter", "teth", 2.5, 2.4, 2, AttackPattern.WHITE,
@@ -114,8 +120,8 @@ final class Weapons {
 				VirtueRequirements.fromLegacy(0, 0, 3, 0, 0));
 		weapon("bear_paws", "he", 7, 4, 2,
 				VirtueRequirements.fromLegacy(2, 0, 0, 0, 0));
-		weapon("sanguine_desire", "he", 6, 1, 2,
-				VirtueRequirements.NONE);
+		weapon("sanguine_desire", "he", 6, 1, 2, AttackPattern.NORMAL,
+				new WeaponTool(Items.IRON_AXE, 4), VirtueRequirements.NONE);
 		weapon("logging", "he", 17, 1.15, 5,
 				VirtueRequirements.fromLegacy(0, 0, 2, 0, 0));
 		weapon("frost_splinter", "he", 7, 1.2, 4, AttackPattern.FROST,
@@ -218,12 +224,18 @@ final class Weapons {
 			event.setCanceled(true);
 			return;
 		}
-		if (!Combo.handles(stack)) {
-			var base = EquipmentDamageEvent.apply(owner, stack, event.getAmount());
-			var plan = weapon.pattern().roll(owner, base);
-			CombatShields.setResolved(event, plan.resolve(event.getEntity(), owner));
-			EquipmentEffects.contact(owner, event.getEntity(), stack, weapon.pattern(), plan);
+		if (Combo.handles(stack)) {
+			// 杖击始终为物理伤害，拟态的倍率与装备加成已经在出招时计入。
+			if (weapon.pattern() == AttackPattern.MIMICRY && stack.hasNonDefault(EquipmentComponents.CHANNELS.get())) {
+				var plan = weapon.pattern().roll(owner, stack, event.getAmount());
+				CombatShields.setResolved(event, plan.resolve(event.getEntity(), owner));
+			}
+			return;
 		}
+		var base = EquipmentDamageEvent.apply(owner, stack, event.getAmount());
+		var plan = weapon.pattern().roll(owner, stack, base);
+		CombatShields.setResolved(event, plan.resolve(event.getEntity(), owner));
+		EquipmentEffects.contact(owner, event.getEntity(), stack, weapon.pattern(), plan);
 	}
 
 	private static void weapon(String name, String danger, double damage, double speed, double reach,
@@ -233,12 +245,17 @@ final class Weapons {
 
 	private static void weapon(String name, String danger, double damage, double speed, double reach, AttackPattern pattern,
 	                           VirtueRequirements requirements) {
-		weapon(name, danger, damage, speed, reach, null, pattern, requirements);
+		weapon(name, danger, damage, speed, reach, pattern, null, requirements);
+	}
+
+	private static void weapon(String name, String danger, double damage, double speed, double reach, AttackPattern pattern,
+	                           WeaponTool tool, VirtueRequirements requirements) {
+		registerWeapon(name, danger, damage, speed, reach, null, pattern, tool, requirements);
 	}
 
 	private static void crossbow(String name, String danger, double damage, double speed, double reach, AttackPattern pattern,
 	                             VirtueRequirements requirements) {
-		register(name, danger, damage, speed, reach, properties -> new EgoCrossbowItem(properties, speed, pattern, requirements));
+		register(name, danger, damage, speed, reach, pattern, properties -> new EgoCrossbowItem(properties, speed, pattern, requirements));
 	}
 
 	private static void weapon(String name, String danger, double damage, double speed, double reach, Skills.Action skill,
@@ -254,20 +271,27 @@ final class Weapons {
 
 	private static void weapon(String name, String danger, double damage, double speed, double reach, Skills.Action skill, AttackPattern pattern,
 	                           VirtueRequirements requirements) {
-		register(name, danger, damage, speed, reach, properties -> {
+		registerWeapon(name, danger, damage, speed, reach, skill, pattern, null, requirements);
+	}
+
+	private static void registerWeapon(String name, String danger, double damage, double speed, double reach,
+	                                   Skills.Action skill, AttackPattern pattern, WeaponTool tool, VirtueRequirements requirements) {
+		register(name, danger, damage, speed, reach, pattern, properties -> {
+			if (tool != null) tool.configure(properties);
 			if (skill == Skills.GUARD) {
 				// The guard already shares the melee speed modifier with attacks.
 				var defaults = UseEffects.DEFAULT;
 				properties.component(DataComponents.USE_EFFECTS, new UseEffects(defaults.canSprint(), defaults.interactVibrations(), 1));
 			}
-			return new Weapon(properties, damage, speed, reach, skill == null, skill, pattern, requirements);
+			return new Weapon(properties, damage, speed, reach, skill == null, skill, pattern, tool, requirements);
 		});
 	}
 
-	private static void register(String name, String danger, double damage, double speed, double reach,
+	private static void register(String name, String danger, double damage, double speed, double reach, AttackPattern pattern,
 	                             Function<Item.Properties, Item> factory) {
 		ITEMS.registerItem(name + "_weapon", properties -> factory.apply(properties.stacksTo(1).fireResistant()
-				.component(EquipmentComponents.DANGER_LEVEL.get(), danger).attributes(Weapon.modifiers(damage, speed, reach))));
+				.component(EquipmentComponents.DANGER_LEVEL.get(), danger)
+				.component(EquipmentComponents.CHANNELS.get(), pattern.component).attributes(Weapon.modifiers(damage, speed, reach))));
 	}
 
 	private static VirtueRequirements twilight() {
@@ -287,7 +311,7 @@ final class Weapons {
 		}
 
 		default boolean allowed(Player player, ItemStack stack) {
-			return requirements(stack).canUse(player);
+			return requirements(stack).canUse(player) && pattern().types(stack) != null;
 		}
 	}
 
@@ -300,6 +324,7 @@ final class Weapons {
 		final boolean nativeMelee;
 		final Skills.Action skill;
 		final AttackPattern pattern;
+		final WeaponTool tool;
 		final float damage;
 		final double speed;
 		final double reach;
@@ -310,16 +335,41 @@ final class Weapons {
 		@Override public VirtueRequirements requirements() { return requirements; }
 
 		Weapon(Properties properties, double damage, double speed, double reach, boolean nativeMelee, Skills.Action skill,
-		       AttackPattern pattern, VirtueRequirements requirements) {
+		       AttackPattern pattern, WeaponTool tool, VirtueRequirements requirements) {
 			super(properties);
 			this.nativeMelee = nativeMelee;
 			this.requirements = requirements;
 			this.skill = skill;
 			this.pattern = pattern;
+			this.tool = tool;
 			this.damage = (float) damage;
 			this.speed = speed;
 			this.reach = reach;
 			cooldown = Math.max(1, (int) Math.round(20 / speed));
+		}
+
+		@Override public InteractionResult useOn(UseOnContext context) {
+			if (tool == null) return super.useOn(context);
+			var player = context.getPlayer();
+			if (player != null && !allowed(player, context.getItemInHand())) return InteractionResult.FAIL;
+			return tool.vanilla() == Items.IRON_AXE ? Items.IRON_AXE.useOn(context) : InteractionResult.PASS;
+		}
+
+		@Override public boolean canPerformAction(ItemInstance stack, ItemAbility ability) {
+			return tool == null ? super.canPerformAction(stack, ability) : tool.canPerformAction(stack, ability);
+		}
+
+		@Override public boolean supportsEnchantment(ItemStack stack, Holder<Enchantment> enchantment) {
+			return super.supportsEnchantment(stack, enchantment)
+					|| tool != null && enchantment.value().definition().supportedItems().contains(tool.vanilla().builtInRegistryHolder());
+		}
+
+		@Override public boolean isPrimaryItemFor(ItemStack stack, Holder<Enchantment> enchantment) {
+			if (super.isPrimaryItemFor(stack, enchantment)) return true;
+			if (tool == null) return false;
+			var definition = enchantment.value().definition();
+			var vanilla = tool.vanilla().builtInRegistryHolder();
+			return definition.supportedItems().contains(vanilla) && definition.primaryItems().orElse(definition.supportedItems()).contains(vanilla);
 		}
 
 		@Override public InteractionResult use(Level level, Player player, InteractionHand hand) {

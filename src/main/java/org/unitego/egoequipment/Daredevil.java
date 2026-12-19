@@ -166,7 +166,7 @@ enum Daredevil {
 		if (attack == null || !attack.hasModifier(REINFORCEMENT_MODIFIER)) base += reinforcement(source);
 		float amount = EquipmentDamageEvent.apply(player, source, base);
 		if (amount <= 0) return false;
-		var plan = weapon.pattern.roll(player, amount);
+		var plan = weapon.pattern.roll(player, source, amount);
 		float soul = CombatResources.balance(target, Resource.SOUL);
 		float shield = CombatShields.remaining(target, Channel.THE_SOUL);
 		float health = plan.resolve(target, player);

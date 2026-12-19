@@ -10,6 +10,7 @@ import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.Mth;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.entity.ai.attributes.Attributes;
@@ -83,6 +84,7 @@ public final class EquipmentRenderers {
 
 	@SubscribeEvent public static void effects(RegisterClientPayloadHandlersEvent event) {
 		if (ModList.get().isLoaded("lobecorp")) return;
+		event.register(Daredevil.Approach.TYPE, (approach, context) -> approach.apply(context.player()));
 		event.register(Slash.TYPE, (slash, context) -> CutRenderer.show(Slash.Visual.ARC, slash.placement(),
 				slash.heavy() ? ParticleTypes.CRIT : ParticleTypes.END_ROD, slash.heavy() ? HEAVY_SLASH : SLASH));
 	}
@@ -124,10 +126,22 @@ public final class EquipmentRenderers {
 	}
 
 	@SubscribeEvent public static void attack(InputEvent.InteractionKeyMappingTriggered event) {
-		if (!event.isAttack() || event.isCanceled() || ModList.get().isLoaded("lobecorp")) return;
+		if (event.isCanceled() || ModList.get().isLoaded("lobecorp")) return;
 		var game = Minecraft.getInstance();
-		if (game.player == null || game.player.isSpectator() || game.hitResult == null || game.hitResult.getType() == HitResult.Type.BLOCK
-				|| !Combo.handles(game.player.getMainHandItem())) return;
+		if (game.player == null || game.player.isSpectator() || !Combo.handles(game.player.getMainHandItem())) return;
+		boolean blade = Combo.daredevil(game.player.getMainHandItem());
+		if (blade && event.isUseItem() && event.getHand() == InteractionHand.MAIN_HAND && game.gameMode != null) {
+			// 与原主手操作一致，在方块或实体交互之前发出普通物品使用包。
+			event.setCanceled(true);
+			event.setSwingHand(false);
+			game.gameMode.useItem(game.player, InteractionHand.MAIN_HAND);
+			return;
+		}
+		if (!event.isAttack() || game.hitResult == null) return;
+		if (blade) {
+			event.setSwingHand(false);
+			if (game.hitResult.getType() == HitResult.Type.BLOCK && game.gameMode != null) game.gameMode.stopDestroyBlock();
+		} else if (game.hitResult.getType() == HitResult.Type.BLOCK) return;
 		event.setCanceled(true);
 		press(game.player);
 	}
@@ -167,6 +181,8 @@ public final class EquipmentRenderers {
 		} else if (!game.options.keyAttack.isDown() || game.screen != null) {
 			held = null;
 			ClientPacketDistributor.sendToServer(new Combo.Edge(slot, false));
+		} else if (!game.isPaused() && game.player.tickCount % 10 == 0 && Combo.daredevil(held)) {
+			ClientPacketDistributor.sendToServer(new Combo.Hold(slot));
 		}
 	}
 

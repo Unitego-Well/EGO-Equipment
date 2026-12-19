@@ -43,7 +43,7 @@ record WeaponMotion(long stack, long started, double speed, Optional<Combo.Motio
 	PlayerClips.Frame frame(Player player, float partial) {
 		var held = player.getMainHandItem();
 		if (!player.isAlive() || player.isSpectator() || !(held.getItem() instanceof Weapons.Weapon weapon)
-				|| weapon.skill != (staff() ? Skills.LOVE : Skills.GUARD)
+				|| weapon.skill != skill()
 				|| left != (player.getMainArm() == HumanoidArm.LEFT) || GeoItem.getId(held) != stack) return null;
 		double age = player.level().getGameTime() - started + partial;
 		long duration = charging ? Combo.PRESS_TIMEOUT : action.isEmpty() ? 20 : action.get().duration(speed);
@@ -56,7 +56,7 @@ record WeaponMotion(long stack, long started, double speed, Optional<Combo.Motio
 				return fade(last, (duration - age) / (duration - recovery));
 			}
 		}
-		return sample(age * speed, clips);
+		return sample(animationTime(age), clips);
 	}
 
 	private static PlayerClips.Frame fade(PlayerClips.Frame last, double weight) {
@@ -71,9 +71,34 @@ record WeaponMotion(long stack, long started, double speed, Optional<Combo.Motio
 		return new PlayerClips.Frame(last.arm(), pose, neutral.interpolate(last.grip(), weight));
 	}
 
-	private boolean staff() {
+	private Skills.Action skill() {
 		var motion = action.orElse(null);
-		return motion == Combo.Motion.STAFF || motion == Combo.Motion.RETURN || motion == Combo.Motion.SPECIAL;
+		if (motion != null && motion.blade != null) return Skills.DAREDEVIL;
+		return motion == Combo.Motion.STAFF || motion == Combo.Motion.RETURN || motion == Combo.Motion.SPECIAL
+				? Skills.LOVE : Skills.GUARD;
+	}
+
+	double animationTime(double age) {
+		var blade = action.isPresent() ? action.get().blade : null;
+		return blade == null ? age * speed : Math.max(0, age - blade.fade(speed)) * speed;
+	}
+
+	private PlayerClips.Frame bladeFrame(double ticks, WeaponClips.Library clips) {
+		return clips.daredevil().sample(action.orElseThrow().blade.clip,
+				left ? HumanoidArm.LEFT : HumanoidArm.RIGHT, ticks / 20);
+	}
+
+	Vec3 rootDelta(double previous, double current, WeaponClips.Library clips) {
+		var start = bladeFrame(previous, clips).pose().get("root").position();
+		var end = bladeFrame(current, clips).pose().get("root").position();
+		return end.subtract(start).multiply(1, 0, 1);
+	}
+
+	private PlayerClips.Frame bladePose(double ticks, WeaponClips.Library clips) {
+		var frame = bladeFrame(ticks, clips);
+		var root = frame.pose().get("root");
+		var local = new LcTransform(new Vec3(0, root.position().y, 0), root.rotation(), root.scale());
+		return new PlayerClips.Frame(frame.arm(), frame.pose().withBone("root", local), frame.grip());
 	}
 
 	PlayerClips.Frame sample(double ticks) {
@@ -97,6 +122,7 @@ record WeaponMotion(long stack, long started, double speed, Optional<Combo.Motio
 			case STAFF -> clips.staff().sample("staff_double_strike1", arm, seconds);
 			case RETURN -> clips.staff().sample("staff_double_strike2", arm, seconds);
 			case SPECIAL -> clips.staff().sample("staff_to_pistol", arm, seconds);
+			case BLADE, BLADE_SECOND, BLADE_THIRD, BLADE_FOURTH, BLADE_FIFTH, BLADE_SPECIAL -> bladePose(ticks, clips);
 		};
 	}
 
@@ -106,16 +132,33 @@ record WeaponMotion(long stack, long started, double speed, Optional<Combo.Motio
 
 	HitboxSweep sweep(double elapsed, LcTransform root, WeaponClips.Library clips) {
 		var motion = action.orElseThrow();
-		boolean staff = staff();
+		if (motion.blade != null) {
+			for (var window : motion.blade.windows) {
+				if (window.crossed(elapsed - speed, elapsed)) return sweep(elapsed - speed, elapsed, root, window, clips);
+			}
+			throw new IllegalArgumentException("Outside contact window");
+		}
+		boolean staff = skill() == Skills.LOVE;
 		double from = Math.max(motion.begin, elapsed - speed);
 		double to = Math.min(elapsed, Math.nextDown(motion.end));
-		if (charging || motion == Combo.Motion.PUSH || from > to) throw new IllegalArgumentException("Outside contact window");
-		int count = from == to ? 1 : staff ? 4 : 5;
+		return sweep(from, to, root, staff ? STAFF : BLADE, staff ? 4 : 5, true, clips);
+	}
+
+	HitboxSweep sweep(double previous, double elapsed, LcTransform root, Daredevil.Window window, WeaponClips.Library clips) {
+		double from = Math.max(window.begin(), previous);
+		double to = Math.min(elapsed, Math.nextDown((double) window.end()));
+		return sweep(from, to, root, BLADE, window.samples(), action.orElseThrow() == Combo.Motion.BLADE, clips);
+	}
+
+	private HitboxSweep sweep(double from, double to, LcTransform root, BoxSize box, int sampleCount, boolean continuous,
+	                           WeaponClips.Library clips) {
+		if (charging || action.orElseThrow() == Combo.Motion.PUSH || from > to) throw new IllegalArgumentException("Outside contact window");
+		int count = from == to ? 1 : sampleCount;
 		var samples = new ArrayList<Pose>(count);
 		for (int index = 0; index < count; index++) {
 			double ticks = count == 1 ? from : from + (to - from) * index / (count - 1);
-			samples.add(sample(ticks, clips).heldBox(root, staff ? STAFF : BLADE, staff ? 0 : 0.85));
+			samples.add(sample(ticks, clips).heldBox(root, box, box == STAFF ? 0 : 0.85));
 		}
-		return HitboxSweep.prepare(null, samples.getLast(), samples, true);
+		return HitboxSweep.prepare(null, samples.getLast(), samples, continuous);
 	}
 }

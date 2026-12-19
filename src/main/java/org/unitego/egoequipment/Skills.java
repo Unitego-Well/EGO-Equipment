@@ -39,7 +39,7 @@ final class Skills {
 	static final Action STAR = new Action(25, 10, 0, Channel.SPIRIT, true, false, false);
 	static final Action SPIKE = new Action(30, 30, 0, Channel.THE_SOUL, false, true, false);
 	static final Action LOVE = new Action(60, 1, 0, Channel.PHYSICS, false, false, false);
-	static final Action DAREDEVIL = new Action(4, 4, 3, Channel.PHYSICS, true, false, false);
+	static final Action DAREDEVIL = new Action(4, 0, 0, Channel.THE_SOUL, false, false, false);
 	static final Action GUARD = new Action(0, 0, 1, Channel.PHYSICS, false, false, false);
 	static Action flight(int range, Channel channel) { return new Action(range, 10, 0, channel, false, false, false); }
 	static void init(IEventBus bus) {
@@ -48,7 +48,7 @@ final class Skills {
 	}
 
 	static void cast(ServerPlayer actor, ItemStack source, Action action, float damage) {
-		if (action == GUARD || !actor.isAlive() || actor.isSpectator() || !(source.getItem() instanceof Weapons.Weapon weapon)
+		if (action == GUARD || action == DAREDEVIL || !actor.isAlive() || actor.isSpectator() || !(source.getItem() instanceof Weapons.Weapon weapon)
 				|| weapon.skill != action || damage <= 0) return;
 		var origin = actor.getEyePosition();
 		var direction = actor.getLookAngle().normalize();
@@ -124,7 +124,7 @@ final class Skills {
 					remaining = 0;
 				}
 			}
-			double radius = action == SPIKE ? 2 : action == DAREDEVIL ? 0.85 : action == MAGIC ? 0.14 : action == LOVE ? 0.35 : 0.1;
+			double radius = action == SPIKE ? 2 : action == MAGIC ? 0.14 : action == LOVE ? 0.35 : 0.1;
 			var candidates = level.getEntitiesOfClass(LivingEntity.class, new AABB(start, end).inflate(radius),
 					target -> target != actor && target.isAlive() && !target.isSpectator() && !struck.contains(target.getUUID())
 							&& (allied(actor, target, relations) ? action == LOVE

@@ -324,6 +324,10 @@ final class Weapons {
 			var stack = player.getItemInHand(hand);
 			if (!player.isAlive() || !allowed(player, stack) || player.isSpectator() || ResourceBreaks.preventsCombat(player)
 					|| player.getCooldowns().isOnCooldown(stack)) return InteractionResult.FAIL;
+			if (skill == Skills.DAREDEVIL) {
+				if (stack.getItem() != this || player instanceof ServerPlayer actor && !Combo.daredevilSpecial(actor)) return InteractionResult.FAIL;
+				return InteractionResult.CONSUME;
+			}
 			if (skill == Skills.LOVE) {
 				if (player instanceof ServerPlayer actor && !Combo.special(actor)) return InteractionResult.FAIL;
 			} else if (skill.windup() > 0) {
@@ -338,14 +342,18 @@ final class Weapons {
 		}
 
 		@Override public ItemUseAnimation getUseAnimation(ItemStack stack) {
-			return skill == null ? ItemUseAnimation.NONE : skill == Skills.GUARD ? ItemUseAnimation.BLOCK : ItemUseAnimation.BOW;
+			if (skill == null || skill == Skills.DAREDEVIL) return ItemUseAnimation.NONE;
+			return skill == Skills.GUARD ? ItemUseAnimation.BLOCK : ItemUseAnimation.BOW;
+		}
+		@Override public boolean onDroppedByPlayer(ItemStack stack, Player player) {
+			return skill != Skills.DAREDEVIL || !Combo.locksWeapon(player, stack);
 		}
 		@Override public int getUseDuration(ItemStack stack, LivingEntity entity) { return skill == Skills.GUARD ? 20 : 72000; }
 		@Override public void onStopUsing(ItemStack stack, LivingEntity entity, int remaining) {
 			if (skill == Skills.GUARD && entity instanceof ServerPlayer player) Combo.stopGuard(player, stack);
 		}
 		@Override public boolean releaseUsing(ItemStack stack, Level level, LivingEntity entity, int remaining) {
-			if (skill == null || skill == Skills.GUARD || !(entity instanceof ServerPlayer actor) || !actor.isAlive()
+			if (skill == null || skill == Skills.GUARD || skill == Skills.DAREDEVIL || !(entity instanceof ServerPlayer actor) || !actor.isAlive()
 					|| !allowed(actor, stack) || actor.isSpectator() || ResourceBreaks.preventsCombat(actor) || actor.getCooldowns().isOnCooldown(stack) || actor.getItemInHand(actor.getUsedItemHand()) != stack
 					|| getUseDuration(stack, entity) - remaining < skill.windup()) return false;
 			cast(actor, stack);

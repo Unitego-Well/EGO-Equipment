@@ -4,6 +4,7 @@ import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.network.protocol.game.ClientboundSetHeldSlotPacket;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -11,7 +12,9 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.IEventBus;
@@ -20,6 +23,7 @@ import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent;
 import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
@@ -29,6 +33,7 @@ import net.neoforged.neoforge.registries.NeoForgeRegistries;
 import org.joml.Quaternionf;
 import org.unitego.seedoflight.api.combat.ResourceBreaks;
 import org.unitego.seedoflight.api.combat.CombatRelations;
+import org.unitego.seedoflight.api.combat.EntitySkillCooldownClock;
 import org.unitego.seedoflight.api.combat.EquipmentComponents;
 import org.unitego.seedoflight.api.combat.EquipmentDamageEvent;
 import org.unitego.seedoflight.api.hitbox.HitboxSweep;
@@ -50,6 +55,7 @@ final class Combo {
 	static final DeferredHolder<AttachmentType<?>, AttachmentType<WeaponMotion>> VISUAL = TYPES.register("weapon_motion", WeaponMotion::type);
 	private final Map<UUID, Contact> struck = new HashMap<>();
 	private ItemStack source;
+	private CustomData installedSkills;
 	private HumanoidArm arm;
 	private ServerLevel level;
 	private int slot;
@@ -73,6 +79,14 @@ final class Combo {
 	private float pitch;
 	private float amount;
 	private double rate;
+	private WeaponSkillEvent.Use use;
+	private Daredevil.Window window;
+	private boolean casting;
+	private boolean activated;
+	private long lastAdvance;
+	private long heldAt;
+	private Vec3 bufferedForward;
+	private boolean rootMoving;
 
 	record Miss(int slot) implements CustomPacketPayload {
 		static final Type<Miss> TYPE = new Type<>(Identifier.parse("ego_equipment:melee_miss"));
@@ -97,25 +111,53 @@ final class Combo {
 			var stack = player.getMainHandItem();
 			if (slot != player.getInventory().getSelectedSlot() || !handles(stack) || !canAct(player)
 					|| !((Weapons.Weapon) stack.getItem()).allowed(player, stack)) return;
+			if (press && daredevil(stack) && player.getCooldowns().isOnCooldown(stack)) return;
 			var current = press ? state(player) : player.getExistingDataOrNull(STATE);
 			if (current != null && current.bound(player)) current.input(player, press);
+		}
+	}
+
+	record Hold(int slot) implements CustomPacketPayload {
+		static final Type<Hold> TYPE = new Type<>(Identifier.parse("ego_equipment:combo_hold"));
+		static final StreamCodec<RegistryFriendlyByteBuf, Hold> CODEC = StreamCodec.composite(
+				ByteBufCodecs.VAR_INT, Hold::slot, Hold::new);
+		@Override public Type<Hold> type() { return TYPE; }
+
+		void accept(ServerPlayer player) {
+			var current = player.getExistingDataOrNull(STATE);
+			if (current == null || !current.held || current.slot != slot || !daredevil(current.source)
+					|| !current.bound(player) || !canAct(player)) return;
+			long now = current.level.getGameTime();
+			if (now - current.heldAt <= Daredevil.HOLD_TIMEOUT) current.heldAt = now;
 		}
 	}
 
 	enum Motion {
 		LIGHT(7 / 1.2, 11 / 1.2, 10, 1), SECOND(7 / 1.2, 10, 10, 1), THIRD(5, 10, 10, 1), HEAVY(0, 2.5, 2.5, 2),
 		PUSH(0, 1, 20 / 3.0, 0.25F), COUNTER(13 / 1.8, 10, 10, 2.5F), FOLLOW(10, 15, 15, 1),
-		STAFF(11, 14, 18, 1), RETURN(5, 12, 21, 1), SPECIAL(29 / 2.4, 60 / 2.4, 180 / 2.4, 1);
+		STAFF(11, 14, 18, 1), RETURN(5, 12, 21, 1), SPECIAL(29 / 2.4, 60 / 2.4, 180 / 2.4, 1),
+		BLADE(Daredevil.OPENING), BLADE_SECOND(Daredevil.SECOND), BLADE_THIRD(Daredevil.THIRD),
+		BLADE_FOURTH(Daredevil.FOURTH), BLADE_FIFTH(Daredevil.FIFTH), BLADE_SPECIAL(Daredevil.SPECIAL);
 		final double begin;
 		final double end;
 		final double length;
 		final float power;
+		final Daredevil blade;
 
 		Motion(double begin, double end, double length, float power) {
 			this.begin = begin;
 			this.end = end;
 			this.length = length;
 			this.power = power;
+			this.blade = null;
+		}
+
+		Motion(Daredevil blade) {
+			this.blade = blade;
+			begin = blade.windows.getFirst().begin();
+			end = blade.windows.getLast().end();
+			length = blade.duration(1);
+			power = 1;
 		}
 
 		Motion next() {
@@ -124,6 +166,10 @@ final class Combo {
 				case SECOND, FOLLOW -> THIRD;
 				case COUNTER -> FOLLOW;
 				case STAFF -> RETURN;
+				case BLADE -> BLADE_SECOND;
+				case BLADE_SECOND -> BLADE_THIRD;
+				case BLADE_THIRD -> BLADE_FOURTH;
+				case BLADE_FOURTH -> BLADE_FIFTH;
 				default -> null;
 			};
 		}
@@ -133,6 +179,7 @@ final class Combo {
 		}
 
 		long duration(double speed) {
+			if (blade != null) return blade.duration(speed);
 			// The first staff strike starts its four-tick fade after the final sweep.
 			if (this == STAFF) return (long) Math.ceil(end / speed) + (long) Math.ceil((length - end) / speed);
 			return (long) Math.ceil(length / speed);
@@ -150,8 +197,12 @@ final class Combo {
 		bus.addListener((RegisterPayloadHandlersEvent event) -> {
 			var registrar = event.registrar("1");
 			registrar.playToClient(Slash.TYPE, Slash.CODEC);
+			registrar.playToClient(Daredevil.Approach.TYPE, Daredevil.Approach.CODEC);
 			registrar.playToServer(Edge.TYPE, Edge.CODEC, (edge, context) -> {
 				if (context.player() instanceof ServerPlayer player) edge.accept(player);
+			});
+			registrar.playToServer(Hold.TYPE, Hold.CODEC, (hold, context) -> {
+				if (context.player() instanceof ServerPlayer player) hold.accept(player);
 			});
 			registrar.playToServer(Miss.TYPE, Miss.CODEC, (miss, context) -> {
 				if (context.player() instanceof ServerPlayer player) miss.accept(player);
@@ -164,11 +215,15 @@ final class Combo {
 			if (handles(stack) || !weapon.allowed(player, stack)) event.setCanceled(true);
 			else if (weapon instanceof Weapons.Weapon melee && melee.nativeMelee && player instanceof ServerPlayer actor) swing(actor);
 		});
+		NeoForge.EVENT_BUS.addListener((PlayerInteractEvent.LeftClickBlock event) -> {
+			if (event.getAction() != PlayerInteractEvent.LeftClickBlock.Action.ABORT && !event.getEntity().isSpectator()
+					&& daredevil(event.getEntity().getMainHandItem())) event.setCanceled(true);
+		});
 		NeoForge.EVENT_BUS.addListener((PlayerTickEvent.Post event) -> {
 			if (!(event.getEntity() instanceof ServerPlayer player)) return;
 			var combo = player.getExistingDataOrNull(STATE);
 			if (combo == null) return;
-			if (!combo.bound(player) || !canAct(player)) clear(player);
+			if (!canAct(player) || !combo.checkSource(player)) clear(player);
 			else combo.advance(player);
 		});
 		NeoForge.EVENT_BUS.addListener((EntityLeaveLevelEvent event) -> {
@@ -202,15 +257,41 @@ final class Combo {
 		if (player.getExistingDataOrNull(VISUAL) != null) player.removeData(VISUAL);
 		slow(player, false);
 		if (state.guardUntil > 0 && player.getUseItem() == state.source) player.stopUsingItem();
+		if (state.use != null) {
+			state.stopRoot(player);
+			state.notifySkill(WeaponSkillEvent.Phase.CANCELLED);
+		}
 	}
 
 	static boolean handles(ItemStack stack) {
-		return stack.getItem() instanceof Weapons.Weapon weapon && (weapon.skill == Skills.GUARD || weapon.skill == Skills.LOVE);
+		return stack.getItem() instanceof Weapons.Weapon weapon
+				&& (weapon.skill == Skills.GUARD || weapon.skill == Skills.LOVE || weapon.skill == Skills.DAREDEVIL);
+	}
+
+	static boolean daredevil(ItemStack stack) {
+		return stack.getItem() instanceof Weapons.Weapon weapon && weapon.skill == Skills.DAREDEVIL;
+	}
+
+	static boolean locksWeapon(Player player, ItemStack stack) {
+		var combo = player.getExistingDataOrNull(STATE);
+		return combo != null && combo.source == stack && combo.use != null && !combo.recovering;
+	}
+
+	private boolean checkSource(ServerPlayer player) {
+		var inventory = player.getInventory();
+		if (use != null && !recovering && level == player.level() && arm == player.getMainArm()
+				&& inventory.getSelectedSlot() != slot && inventory.getItem(slot) == source && !source.isEmpty()
+				&& ((Weapons.Weapon) source.getItem()).allowed(player, source)) {
+			inventory.setSelectedSlot(slot);
+			player.connection.send(new ClientboundSetHeldSlotPacket(slot));
+		}
+		return bound(player);
 	}
 
 	private boolean bound(ServerPlayer player) {
 		return level == player.level() && arm == player.getMainArm() && source == player.getMainHandItem()
 				&& slot == player.getInventory().getSelectedSlot() && !source.isEmpty()
+				&& (!daredevil(source) || installedSkills == source.get(EquipmentComponents.SKILLS.get()))
 				&& source.getItem() instanceof Weapons.Weapon weapon && weapon.allowed(player, source);
 	}
 
@@ -220,6 +301,7 @@ final class Combo {
 		if (state != null) clear(player);
 		var next = new Combo();
 		next.source = player.getMainHandItem();
+		if (daredevil(next.source)) next.installedSkills = next.source.get(EquipmentComponents.SKILLS.get());
 		next.arm = player.getMainArm();
 		next.slot = player.getInventory().getSelectedSlot();
 		next.level = player.level();
@@ -275,6 +357,10 @@ final class Combo {
 
 	private void input(ServerPlayer player, boolean press) {
 		long now = level.getGameTime();
+		if (daredevil(source)) {
+			bladeInput(player, press, now);
+			return;
+		}
 		if (!press) {
 			if (pressed >= 0) {
 				if (now - pressed >= PRESS_TIMEOUT) clear(player);
@@ -308,13 +394,84 @@ final class Combo {
 		}
 	}
 
+	static boolean daredevilSpecial(ServerPlayer player) {
+		var stack = player.getMainHandItem();
+		if (!daredevil(stack) || !canAct(player) || !((Weapons.Weapon) stack.getItem()).allowed(player, stack)) return false;
+		return state(player).castBlade(player, Motion.BLADE_SPECIAL, null);
+	}
+
+	private void bladeInput(ServerPlayer player, boolean press, long now) {
+		if (!press) {
+			held = false;
+			return;
+		}
+		if (casting || lastPress == now || held) return;
+		lastPress = now;
+		held = true;
+		heldAt = now;
+		var forward = player.getLastClientInput().forward() ? Vec3.directionFromRotation(0, player.getYRot()) : null;
+		if (motion != null && !recovering) {
+			if (now >= bufferedUntil) {
+				bufferedUntil = now + BUFFER_TICKS;
+				bufferedForward = forward;
+			}
+			return;
+		}
+		var next = motion == null ? continuation : motion.next();
+		if (motion == null && now >= continueUntil) next = null;
+		if (!castBlade(player, next == null ? Motion.BLADE : next, forward)) held = false;
+	}
+
+	private boolean castBlade(ServerPlayer player, Motion next, Vec3 forward) {
+		if (casting || motion != null && !recovering) return false;
+		var blade = next.blade;
+		var cooldown = blade.cooldown(source);
+		if (cooldown == null || EntitySkillCooldownClock.remaining(player, cooldown) > 0
+				|| player.getCooldowns().isOnCooldown(source)) {
+			if (motion == null && continuation == null) clear(player);
+			return false;
+		}
+		casting = true;
+		try {
+			var request = new WeaponSkillEvent.Use(player, source, blade.skill(), blade.stage);
+			var event = NeoForge.EVENT_BUS.post(new WeaponSkillEvent.Cast(request));
+			if (player.getExistingDataOrNull(STATE) != this) return false;
+			if (!bound(player) || !canAct(player)) {
+				clear(player);
+				return false;
+			}
+			if (event.isCanceled() || !cooldown.equals(blade.cooldown(source)) || player.getCooldowns().isOnCooldown(source)
+					|| EntitySkillCooldownClock.remaining(player, cooldown) > 0) {
+				if (motion == null && continuation == null) clear(player);
+				return false;
+			}
+			if (recovering) finishBlade(player);
+			if (player.getExistingDataOrNull(STATE) != this || !bound(player) || !canAct(player)) return false;
+			if (blade == Daredevil.SPECIAL) EntitySkillCooldownClock.set(player, cooldown, Daredevil.COOLDOWN);
+			use = request;
+			activated = false;
+			window = null;
+			begin(player, next);
+			lastAdvance = started;
+			notifySkill(WeaponSkillEvent.Phase.STARTED);
+			if (forward != null && stillCasting(player)) Daredevil.approach(player, forward);
+			return true;
+		} finally {
+			casting = false;
+		}
+	}
+
+	private void notifySkill(WeaponSkillEvent.Phase phase) {
+		NeoForge.EVENT_BUS.post(new WeaponSkillEvent(use, phase));
+	}
+
 	private void begin(ServerPlayer player, Motion next) {
 		clips = WeaponClips.server(level);
 		motion = next;
 		recovering = false;
 		continuation = null;
 		pressed = -1;
-		held = false;
+		if (next.blade == null) held = false;
 		bufferedUntil = 0;
 		struck.clear();
 		started = level.getGameTime();
@@ -326,6 +483,7 @@ final class Combo {
 		if (next != Motion.HEAVY) rate = attackRate(player);
 		slow(player, true);
 		WeaponMotion.start(player, Optional.of(next), rate, false);
+		if (next.blade != null) return;
 		float base = weapon.damage + source.getOrDefault(EquipmentComponents.REINFORCEMENT.get(), 0);
 		amount = EquipmentDamageEvent.apply(player, source, base * next.power);
 		if (next == Motion.PUSH) contact(player, started);
@@ -333,6 +491,10 @@ final class Combo {
 
 	private void advance(ServerPlayer player) {
 		long now = level.getGameTime();
+		if (use != null) {
+			advanceBlade(player, now);
+			return;
+		}
 		if (motion == null) {
 			if (swingUntil > now || pressed >= 0 && now - pressed < PRESS_TIMEOUT) return;
 			if (guardUntil > now && player.isUsingItem() && player.getUseItem() == source) return;
@@ -370,11 +532,107 @@ final class Combo {
 		} else clear(player);
 	}
 
+	private void advanceBlade(ServerPlayer player, long now) {
+		if (now <= lastAdvance || casting) return;
+		var blade = motion.blade;
+		var track = player.getExistingDataOrNull(VISUAL);
+		if (track == null || track.action().orElse(null) != motion || track.started() != started) {
+			clear(player);
+			return;
+		}
+		long age = now - started;
+		if (now - heldAt > Daredevil.HOLD_TIMEOUT) held = false;
+		if (!activated && age >= blade.activation(rate)) {
+			activated = true;
+			notifySkill(WeaponSkillEvent.Phase.ACTIVATED);
+			if (!stillCasting(player)) return;
+		}
+		if (!recovering) {
+			double previous = track.animationTime(lastAdvance - started);
+			double elapsed = track.animationTime(age);
+			lastAdvance = now;
+			player.yBodyRot = player.getYRot();
+			if (elapsed > previous) moveRoot(player, track.rootDelta(previous, elapsed, clips));
+			for (var strike : blade.windows) {
+				if (!strike.crossed(previous, elapsed)) continue;
+				if (window != strike) {
+					window = strike;
+					struck.clear();
+					displayed = false;
+				}
+				if (struck.size() < strike.maximum()) contact(player, now, previous, elapsed);
+				if (!stillCasting(player)) return;
+			}
+			if (age < blade.recoveryStart(rate)) return;
+			recovering = true;
+			stopRoot(player);
+			notifySkill(WeaponSkillEvent.Phase.RECOVERY_STARTED);
+			if (!stillCasting(player) || motion.blade != blade) return;
+		}
+		lastAdvance = now;
+		if (held || now < bufferedUntil) {
+			var next = motion.next();
+			var forward = now < bufferedUntil ? bufferedForward : null;
+			bufferedUntil = 0;
+			bufferedForward = null;
+			if (castBlade(player, next == null ? Motion.BLADE : next, forward)) return;
+			held = false;
+			if (!stillCasting(player)) return;
+		}
+		if (age < motion.duration(rate) && !moving(player)) return;
+		finishBlade(player);
+		if (motion == null && continuation == null && player.getExistingDataOrNull(STATE) == this) clear(player);
+	}
+
+	private boolean stillCasting(ServerPlayer player) {
+		if (player.getExistingDataOrNull(STATE) != this || use == null) return false;
+		if (bound(player) && canAct(player)) return true;
+		clear(player);
+		return false;
+	}
+
+	private void finishBlade(ServerPlayer player) {
+		var completed = use;
+		use = null;
+		continuation = motion.next();
+		continueUntil = level.getGameTime() + Daredevil.CONTINUATION;
+		motion = null;
+		window = null;
+		recovering = false;
+		struck.clear();
+		player.removeData(VISUAL);
+		slow(player, false);
+		NeoForge.EVENT_BUS.post(new WeaponSkillEvent(completed, WeaponSkillEvent.Phase.COMPLETED));
+	}
+
+	private void moveRoot(ServerPlayer player, Vec3 delta) {
+		var velocity = delta.scale(player.getScale()).yRot((float) Math.toRadians(-player.yBodyRot));
+		if (!rootMoving && velocity.horizontalDistanceSqr() == 0) return;
+		player.setDeltaMovement(velocity.x, player.getDeltaMovement().y, velocity.z);
+		player.hurtMarked = true;
+		rootMoving = velocity.horizontalDistanceSqr() > 0;
+	}
+
+	private void stopRoot(ServerPlayer player) {
+		if (rootMoving) moveRoot(player, Vec3.ZERO);
+	}
+
 	private static boolean moving(ServerPlayer player) {
 		return player.getLastClientMoveIntent().horizontalDistanceSqr() > 0;
 	}
 
+	static boolean validTarget(ServerPlayer player, LivingEntity target, CombatRelations relations) {
+		return target != player && target.isAlive() && !target.isSpectator() && !player.isAlliedTo(target)
+				&& !relations.allied(player.getUUID(), target.getUUID())
+				&& (!(target instanceof ServerPlayer other) || player.canHarmPlayer(other));
+	}
+
 	private void contact(ServerPlayer player, long now) {
+		double elapsed = (now - started) * rate;
+		contact(player, now, elapsed - rate, elapsed);
+	}
+
+	private void contact(ServerPlayer player, long now, double from, double elapsed) {
 		var origin = player.getEyePosition();
 		if (!displayed) {
 			displayed = true;
@@ -391,18 +649,23 @@ final class Combo {
 			double scale = player.getScale();
 			var root = new LcTransform(player.position(), new Quaternionf().rotationY((float) Math.toRadians(-player.yBodyRot)),
 					new Vec3(scale, scale, scale));
-			sweep = track.sweep((now - started) * rate, root, clips);
+			sweep = window == null ? track.sweep(elapsed, root, clips) : track.sweep(from, elapsed, root, window, clips);
 			bounds = sweep.bounds();
 		}
 		var relations = CombatRelations.get(level.getServer());
 		for (var target : level.getEntitiesOfClass(LivingEntity.class, bounds)) {
 			var previous = struck.get(target.getUUID());
 			if (previous != null && !previous.accepts(motion, now, rate)) continue;
-			if (target == player || !target.isAlive() || target.isSpectator() || player.isAlliedTo(target)
-					|| relations.allied(player.getUUID(), target.getUUID()) || target instanceof ServerPlayer other && !player.canHarmPlayer(other)) continue;
+			if (!validTarget(player, target, relations)) continue;
 			if (sweep == null ? player.getLookAngle().dot(target.getBoundingBox().getCenter().subtract(origin).normalize()) < 0.3
 					: sweep.contact(target.getBoundingBox()) == null) continue;
 			if (!player.hasLineOfSight(target)) continue;
+			if (window != null) {
+				if (!Daredevil.accepts(player, target)) continue;
+				if (Daredevil.hit(player, source, target)) struck.put(target.getUUID(), new Contact(1, now));
+				if (struck.size() >= window.maximum() || !stillCasting(player)) return;
+				continue;
+			}
 			struck.put(target.getUUID(), new Contact(previous == null ? 1 : previous.count + 1, now));
 			float before = target.getHealth();
 			if (amount > 0 && target.hurtServer(level, player.damageSources().playerAttack(player), amount)

@@ -3,23 +3,34 @@ package org.unitego.egoequipment;
 import com.geckolib.animatable.GeoItem;
 import net.minecraft.core.Holder;
 import net.minecraft.core.component.DataComponentMap;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.protocol.game.ClientboundSetHeldSlotPacket;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.ReloadableServerResources;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.damagesource.DamageSources;
 import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.EquipmentSlotGroup;
 import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.player.Input;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemCooldowns;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.CustomData;
+import net.minecraft.world.item.component.ItemAttributeModifiers;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.attachment.AttachmentHolder;
@@ -31,15 +42,26 @@ import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.unitego.seedoflight.api.combat.CombatAttachments;
+import org.unitego.seedoflight.api.combat.CombatAttributes;
 import org.unitego.seedoflight.api.combat.CombatRelations;
+import org.unitego.seedoflight.api.combat.CombatResources;
+import org.unitego.seedoflight.api.combat.EntitySkillCooldownClock;
+import org.unitego.seedoflight.api.combat.EquipmentComponents;
+import org.unitego.seedoflight.api.combat.ResourceDamageEvent.Resource;
 import org.unitego.seedoflight.api.control.Stun;
 import org.unitego.seedoflight.api.transform.LcTransform;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
+import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
+import static org.unitego.egoequipment.WeaponSkillEvent.Phase.*;
 
 class MeleeControlTest {
 	private final ServerLevel level = mock(ServerLevel.class);
@@ -55,6 +77,7 @@ class MeleeControlTest {
 	@BeforeEach void setup() {
 		bind(Combo.STATE);
 		bind(Combo.VISUAL);
+		bind(CombatAttachments.SKILL_COOLDOWNS);
 		var server = mock(MinecraftServer.class);
 		var managers = mock(ReloadableServerResources.class);
 		when(level.getServer()).thenReturn(server);
@@ -71,10 +94,12 @@ class MeleeControlTest {
 		when(player.isAlive()).thenReturn(true);
 		when(player.isCreative()).thenReturn(true);
 		when(player.getLastClientMoveIntent()).thenReturn(Vec3.ZERO);
+		when(player.getLastClientInput()).thenReturn(Input.EMPTY);
 		when(player.getAttribute(Attributes.MOVEMENT_SPEED)).thenReturn(speed);
 		when(player.getEyePosition()).thenReturn(Vec3.ZERO);
 		when(player.getBoundingBox()).thenReturn(new AABB(0, 0, 0, 1, 2, 1));
 		when(player.position()).thenReturn(Vec3.ZERO);
+		when(player.getDeltaMovement()).thenReturn(Vec3.ZERO);
 		when(player.getScale()).thenReturn(1F);
 		speed.setBaseValue(0.2);
 		speed.addTransientModifier(new AttributeModifier(Identifier.parse("test:bonus"), 0.1, AttributeModifier.Operation.ADD_VALUE));
@@ -104,6 +129,11 @@ class MeleeControlTest {
 		new Combo.Edge(0, press).accept(player);
 	}
 
+	private void click(long time) {
+		edge(time, true);
+		edge(time, false);
+	}
+
 	private void halfSpeed() {
 		assertEquals(0.15, speed.getValue(), 1e-9);
 		assertTrue(speed.hasModifier(Identifier.parse("lobecorp:melee_movement")));
@@ -131,7 +161,8 @@ class MeleeControlTest {
 			var skill = item instanceof Weapons.Weapon weapon ? weapon.skill : null;
 			stack = new ItemStack(Holder.direct(item, DataComponentMap.EMPTY));
 			var attack = NeoForge.EVENT_BUS.post(new AttackEntityEvent(player, player));
-			assertEquals(skill == Skills.GUARD || skill == Skills.LOVE, attack.isCanceled(), name);
+			assertEquals(skill == Skills.GUARD || skill == Skills.LOVE || skill == Skills.DAREDEVIL,
+					attack.isCanceled(), name);
 			if (skill == null && !crossbows.contains(name)) {
 				melee++;
 				halfSpeed();
@@ -331,6 +362,48 @@ class MeleeControlTest {
 		}
 	}
 
+	@Test void daredevilPinsRootTravelAndBothWindowsUntilTheNextStage() {
+		equip("life_for_a_daredevil");
+		try (var geo = mockStatic(GeoItem.class); var packets = mockStatic(PacketDistributor.class);
+		     var relations = mockStatic(CombatRelations.class)) {
+			click(100);
+			tick(107);
+			click(107);
+			WeaponMotionTest.reload(clips, WeaponMotionTest.bladeOverride("attack2"));
+			tick(118);
+			click(118);
+			var third = visual();
+			var snapshot = clips.current();
+			var root = LcTransform.identity();
+			var opening = third.sweep(6, root, snapshot).bounds();
+			assertFalse(opening.intersects(third.sweep(6, root).bounds()));
+			tick(127);
+			verify(level).getEntitiesOfClass(LivingEntity.class, opening);
+			tick(130);
+			WeaponMotionTest.reload(clips, WeaponMotionTest.bladeOverride("attack3"));
+			tick(136);
+			var second = third.sweep(16, root, snapshot).bounds();
+			assertFalse(second.intersects(third.sweep(16, root, clips.current()).bounds()));
+			var start = snapshot.daredevil().sample("attack2", HumanoidArm.RIGHT, 0.75).pose().get("root").position();
+			var end = snapshot.daredevil().sample("attack2", HumanoidArm.RIGHT, 0.8).pose().get("root").position();
+			var delta = end.subtract(start);
+			assertTrue(delta.horizontalDistanceSqr() > 0);
+			clearInvocations(player, level);
+			tick(137);
+			verify(player).setDeltaMovement(delta.x, 0, delta.z);
+			verify(level).getEntitiesOfClass(LivingEntity.class, second);
+			tick(139);
+			click(139);
+			var fourth = visual();
+			assertEquals(Combo.Motion.BLADE_FOURTH, fourth.action().orElseThrow());
+			var next = fourth.sweep(9, root, clips.current()).bounds();
+			assertFalse(next.intersects(fourth.sweep(9, root, snapshot).bounds()));
+			clearInvocations(level);
+			tick(151);
+			verify(level).getEntitiesOfClass(LivingEntity.class, next);
+		}
+	}
+
 	@Test void specialFiresAtFrame121AndMovementEndsRecoveryAtFrame159() {
 		var weapon = equip("in_the_name_of_love_and_hate");
 		try (var geo = mockStatic(GeoItem.class); var skills = mockStatic(Skills.class)) {
@@ -345,6 +418,403 @@ class MeleeControlTest {
 			halfSpeed();
 			tick(167);
 			cleared();
+		}
+	}
+
+	@Test void daredevilCompletesAllFiveStagesThroughPressAndServerTickIncludingEmptySwings() {
+		var weapon = equip("life_for_a_daredevil");
+		var sequence = List.of(Combo.Motion.BLADE, Combo.Motion.BLADE_SECOND, Combo.Motion.BLADE_THIRD,
+				Combo.Motion.BLADE_FOURTH, Combo.Motion.BLADE_FIFTH);
+		var events = new ArrayList<WeaponSkillEvent>();
+		Consumer<WeaponSkillEvent> observe = event -> {
+			if (event.use().player() == player) events.add(event);
+		};
+		NeoForge.EVENT_BUS.addListener(observe);
+		try (var geo = mockStatic(GeoItem.class); var packets = mockStatic(PacketDistributor.class);
+		     var relations = mockStatic(CombatRelations.class)) {
+			long[] recovery = {107, 118, 139, 155, 170};
+			click(100);
+			for (int stage = 0; stage < sequence.size(); stage++) {
+				assertEquals(sequence.get(stage), visual().action().orElseThrow());
+				assertFalse(visual().charging());
+				assertFalse(weapon.onDroppedByPlayer(stack, player));
+				halfSpeed();
+				for (long time = now + 1; time < recovery[stage]; time++) tick(time);
+				assertEquals(sequence.get(stage), visual().action().orElseThrow());
+				assertSame(InteractionResult.FAIL, weapon.use(level, player, InteractionHand.MAIN_HAND));
+				tick(recovery[stage]);
+				assertTrue(weapon.onDroppedByPlayer(stack, player));
+				if (stage < 4) click(recovery[stage]);
+			}
+			tick(173);
+			halfSpeed();
+			tick(174);
+			cleared();
+			assertEquals(20, events.size());
+			for (int stage = 0; stage < 5; stage++) {
+				var block = events.subList(stage * 4, stage * 4 + 4);
+				assertEquals(List.of(STARTED, ACTIVATED, RECOVERY_STARTED, COMPLETED),
+						block.stream().map(WeaponSkillEvent::phase).toList());
+				var use = block.getFirst().use();
+				assertEquals(stage, use.stage());
+				assertEquals(Identifier.parse("lobecorp:equipment/life_for_a_daredevil"), use.skill());
+				assertSame(stack, use.source());
+				for (var event : block) assertSame(use, event.use());
+			}
+			verify(cooldowns, never()).addCooldown(eq(stack), anyInt());
+			assertFalse(data.hasData(CombatAttachments.SKILL_COOLDOWNS));
+			click(175);
+			assertEquals(Combo.Motion.BLADE, visual().action().orElseThrow());
+		} finally {
+			NeoForge.EVENT_BUS.unregister(observe);
+		}
+	}
+
+	@Test void daredevilHonorsInputBufferMovementAndExclusiveContinuationDeadlines() {
+		equip("life_for_a_daredevil");
+		try (var geo = mockStatic(GeoItem.class); var packets = mockStatic(PacketDistributor.class);
+		     var relations = mockStatic(CombatRelations.class)) {
+			click(100);
+			click(102);
+			tick(107);
+			assertEquals(Combo.Motion.BLADE, visual().action().orElseThrow());
+			when(player.getLastClientMoveIntent()).thenReturn(new Vec3(0, 0, 1));
+			tick(108);
+			assertFalse(data.hasData(Combo.VISUAL));
+			assertEquals(0.3, speed.getValue(), 1e-9);
+			click(117);
+			assertEquals(Combo.Motion.BLADE_SECOND, visual().action().orElseThrow());
+			click(124);
+			tick(128);
+			assertEquals(Combo.Motion.BLADE_THIRD, visual().action().orElseThrow());
+			tick(149);
+			assertFalse(data.hasData(Combo.VISUAL));
+			click(159);
+			assertEquals(Combo.Motion.BLADE, visual().action().orElseThrow());
+			tick(166);
+			tick(176);
+			cleared();
+		}
+	}
+
+	@Test void daredevilScalesFadeAndRecoveryIndependentlyAndRefreshesOnlyAnExistingHold() {
+		var weapon = equip("life_for_a_daredevil");
+		when(player.getAttributeValue(Attributes.ATTACK_SPEED)).thenReturn(weapon.speed * 2);
+		try (var geo = mockStatic(GeoItem.class); var packets = mockStatic(PacketDistributor.class);
+		     var relations = mockStatic(CombatRelations.class)) {
+			edge(100, true);
+			assertEquals(0, visual().animationTime(1));
+			tick(103);
+			assertEquals(Combo.Motion.BLADE, visual().action().orElseThrow());
+			tick(104);
+			assertEquals(Combo.Motion.BLADE_SECOND, visual().action().orElseThrow());
+			assertEquals(0, visual().animationTime(2));
+			edge(105, false);
+			tick(110);
+			assertTrue(weapon.onDroppedByPlayer(stack, player));
+			tick(111);
+			halfSpeed();
+			tick(112);
+			assertFalse(data.hasData(Combo.VISUAL));
+			tick(122);
+			cleared();
+			new Combo.Hold(0).accept(player);
+			cleared();
+			when(player.getAttributeValue(Attributes.ATTACK_SPEED)).thenReturn(weapon.speed * 0.1);
+			edge(130, true);
+			tick(165);
+			new Combo.Hold(0).accept(player);
+			tick(200);
+			assertEquals(Combo.Motion.BLADE_SECOND, visual().action().orElseThrow());
+			tick(310);
+			assertEquals(Combo.Motion.BLADE_SECOND, visual().action().orElseThrow());
+			tick(350);
+			assertFalse(data.hasData(Combo.VISUAL));
+		}
+	}
+
+	@Test void daredevilSpecialConsumesThePressWithIndependentCooldownAndCantBeReleasedAsAProjectile() {
+		var weapon = equip("life_for_a_daredevil");
+		var key = Identifier.parse("lobecorp:item/life_for_a_daredevil_weapon/skill/lobecorp/equipment/life_for_a_daredevil_special");
+		try (var geo = mockStatic(GeoItem.class); var packets = mockStatic(PacketDistributor.class);
+		     var relations = mockStatic(CombatRelations.class); var skills = mockStatic(Skills.class)) {
+			assertSame(InteractionResult.PASS, weapon.use(level, player, InteractionHand.OFF_HAND));
+			assertSame(InteractionResult.CONSUME, weapon.use(level, player, InteractionHand.MAIN_HAND));
+			verify(player, never()).startUsingItem(any());
+			assertFalse(weapon.releaseUsing(stack, level, player, 0));
+			assertEquals(40, EntitySkillCooldownClock.remaining(player, key));
+			assertEquals(Combo.Motion.BLADE_SPECIAL, visual().action().orElseThrow());
+			assertSame(InteractionResult.FAIL, weapon.use(level, player, InteractionHand.MAIN_HAND));
+			tick(142);
+			assertFalse(weapon.onDroppedByPlayer(stack, player));
+			tick(143);
+			assertTrue(weapon.onDroppedByPlayer(stack, player));
+			tick(144);
+			cleared();
+			assertSame(InteractionResult.FAIL, weapon.use(level, player, InteractionHand.MAIN_HAND));
+			cleared();
+			click(145);
+			assertEquals(Combo.Motion.BLADE, visual().action().orElseThrow());
+			verify(cooldowns, never()).addCooldown(eq(stack), anyInt());
+			skills.verifyNoInteractions();
+		}
+	}
+
+	@Test void daredevilCastVetoPreservesRecoveryAndStunCancelsOnlyTheAcceptedSkill() {
+		var weapon = equip("life_for_a_daredevil");
+		var events = new ArrayList<WeaponSkillEvent>();
+		Consumer<WeaponSkillEvent> observe = event -> {
+			if (event.use().player() == player) events.add(event);
+		};
+		Consumer<WeaponSkillEvent.Cast> veto = event -> {
+			if (event.use().player() == player && event.use().skill().equals(Daredevil.SECONDARY)) event.setCanceled(true);
+		};
+		NeoForge.EVENT_BUS.addListener(observe);
+		NeoForge.EVENT_BUS.addListener(veto);
+		try (var geo = mockStatic(GeoItem.class); var packets = mockStatic(PacketDistributor.class);
+		     var relations = mockStatic(CombatRelations.class)) {
+			assertSame(InteractionResult.FAIL, weapon.use(level, player, InteractionHand.MAIN_HAND));
+			assertFalse(data.hasData(CombatAttachments.SKILL_COOLDOWNS));
+			assertTrue(events.isEmpty());
+			cleared();
+			click(100);
+			tick(107);
+			var recovering = visual();
+			assertSame(InteractionResult.FAIL, weapon.use(level, player, InteractionHand.MAIN_HAND));
+			assertSame(recovering, visual());
+			click(108);
+			assertEquals(Combo.Motion.BLADE_SECOND, visual().action().orElseThrow());
+			var stun = mock(MobEffectInstance.class);
+			when(stun.getAmplifier()).thenReturn(2);
+			when(player.getEffect(Stun.EFFECT)).thenReturn(stun);
+			tick(109);
+			edge(110, true);
+			new Combo.Hold(0).accept(player);
+			assertSame(InteractionResult.FAIL, weapon.use(level, player, InteractionHand.MAIN_HAND));
+			assertTrue(weapon.onDroppedByPlayer(stack, player));
+			cleared();
+			assertEquals(List.of(STARTED, ACTIVATED, RECOVERY_STARTED, COMPLETED, STARTED, CANCELLED),
+					events.stream().map(WeaponSkillEvent::phase).toList());
+		} finally {
+			NeoForge.EVENT_BUS.unregister(veto);
+			NeoForge.EVENT_BUS.unregister(observe);
+		}
+	}
+
+	@Test void daredevilRestoresOnlyALockedSlotAndCancelsOnLostSourceOrWorldExit() {
+		var weapon = equip("life_for_a_daredevil");
+		player.connection = mock(ServerGamePacketListenerImpl.class);
+		try (var geo = mockStatic(GeoItem.class)) {
+			new Combo.Edge(1, true).accept(player);
+			cleared();
+			click(100);
+			when(inventory.getItem(0)).thenReturn(stack);
+			when(inventory.getSelectedSlot()).thenReturn(1, 0);
+			tick(101);
+			verify(inventory).setSelectedSlot(0);
+			verify(player.connection).send(new ClientboundSetHeldSlotPacket(0));
+			halfSpeed();
+			equip("life_for_a_daredevil");
+			tick(102);
+			cleared();
+			assertSame(InteractionResult.CONSUME, weapon.use(level, player, InteractionHand.MAIN_HAND));
+			NeoForge.EVENT_BUS.post(new EntityLeaveLevelEvent(player, level));
+			cleared();
+			assertEquals(40, EntitySkillCooldownClock.remaining(player, Daredevil.SPECIAL.cooldown(stack)));
+			assertSame(InteractionResult.FAIL, weapon.use(level, player, InteractionHand.MAIN_HAND));
+			cleared();
+			click(103);
+			when(player.getMainArm()).thenReturn(HumanoidArm.LEFT);
+			tick(104);
+			cleared();
+			click(105);
+			when(player.isCreative()).thenReturn(false);
+			tick(106);
+			cleared();
+			when(player.isCreative()).thenReturn(true);
+			stack.set(EquipmentComponents.SKILLS.get(), CustomData.of(new CompoundTag()));
+			click(107);
+			cleared();
+		}
+	}
+
+	private LivingEntity bladeTarget() {
+		var target = mock(LivingEntity.class);
+		when(target.getUUID()).thenReturn(UUID.randomUUID());
+		when(target.level()).thenReturn(level);
+		when(target.isAlive()).thenReturn(true);
+		when(target.isAttackable()).thenReturn(true);
+		when(target.attackable()).thenReturn(true);
+		when(target.getBoundingBox()).thenReturn(new AABB(-5, -5, -5, 5, 5, 5));
+		when(target.getMainHandItem()).thenReturn(ItemStack.EMPTY);
+		when(target.getPersistentData()).thenReturn(new CompoundTag());
+		doReturn(EntityType.COW).when(target).getType();
+		when(target.getAttributeValue(CombatAttributes.SOUL)).thenReturn(1D);
+		when(target.getAttribute(CombatAttributes.MAX_SOUL)).thenReturn(mock(AttributeInstance.class));
+		when(target.getAttributeValue(CombatAttributes.MAX_SOUL)).thenReturn(100D);
+		when(player.hasLineOfSight(target)).thenReturn(true);
+		return target;
+	}
+
+	@Test void daredevilCountsLiveAndLegacyReinforcementOnlyOnce() {
+		equip("life_for_a_daredevil");
+		var modifier = new AttributeModifier(Identifier.parse("lobecorp:equipment.ego_reinforcement"), 2,
+				AttributeModifier.Operation.ADD_VALUE);
+		var attack = new AttributeInstance(Attributes.ATTACK_DAMAGE, ignored -> {});
+		attack.setBaseValue(9);
+		attack.addTransientModifier(modifier);
+		when(player.getAttribute(Attributes.ATTACK_DAMAGE)).thenReturn(attack);
+		stack.set(EquipmentComponents.REINFORCEMENT.get(), 2);
+		stack.set(DataComponents.ATTRIBUTE_MODIFIERS, ItemAttributeModifiers.EMPTY.withModifierAdded(
+				Attributes.ATTACK_DAMAGE, modifier, EquipmentSlotGroup.MAINHAND));
+		var target = bladeTarget();
+		when(level.getEntitiesOfClass(eq(LivingEntity.class), any(AABB.class))).thenReturn(List.of(target));
+		var friends = mock(CombatRelations.class);
+		try (var geo = mockStatic(GeoItem.class); var packets = mockStatic(PacketDistributor.class);
+		     var relations = mockStatic(CombatRelations.class)) {
+			relations.when(() -> CombatRelations.get(level.getServer())).thenReturn(friends);
+			click(100);
+			tick(107);
+			assertEquals(89F, CombatResources.balance(target, Resource.SOUL));
+			attack.removeModifier(modifier.id());
+			click(107);
+			tick(118);
+			assertEquals(78F, CombatResources.balance(target, Resource.SOUL));
+			stack.remove(EquipmentComponents.REINFORCEMENT.get());
+			when(player.getAttribute(Attributes.ATTACK_DAMAGE)).thenReturn(null);
+			click(118);
+			tick(127);
+			assertEquals(68F, CombatResources.balance(target, Resource.SOUL));
+		}
+	}
+
+	@Test void daredevilThirdStrikeCountsSoulLossOncePerWindowAndSkipsTheGap() {
+		equip("life_for_a_daredevil");
+		stack.set(EquipmentComponents.REINFORCEMENT.get(), 1);
+		var target = bladeTarget();
+		var ally = bladeTarget();
+		var friends = mock(CombatRelations.class);
+		when(friends.allied(player.getUUID(), ally.getUUID())).thenReturn(true);
+		when(level.getEntitiesOfClass(eq(LivingEntity.class), any(AABB.class))).thenReturn(List.of(ally, target));
+		try (var geo = mockStatic(GeoItem.class); var packets = mockStatic(PacketDistributor.class);
+		     var relations = mockStatic(CombatRelations.class)) {
+			relations.when(() -> CombatRelations.get(level.getServer())).thenReturn(friends);
+			click(100);
+			tick(107);
+			click(107);
+			tick(118);
+			click(118);
+			assertEquals(82F, CombatResources.balance(target, Resource.SOUL));
+			tick(126);
+			assertEquals(82F, CombatResources.balance(target, Resource.SOUL));
+			tick(127);
+			assertEquals(73F, CombatResources.balance(target, Resource.SOUL));
+			tick(128);
+			tick(130);
+			tick(136);
+			assertEquals(73F, CombatResources.balance(target, Resource.SOUL));
+			assertFalse(stack.onDroppedByPlayer(player));
+			tick(137);
+			tick(139);
+			assertTrue(stack.onDroppedByPlayer(player));
+			assertEquals(64F, CombatResources.balance(target, Resource.SOUL));
+			assertEquals(100F, CombatResources.balance(ally, Resource.SOUL));
+			verify(target, never()).hurtServer(any(), any(), anyFloat());
+		}
+	}
+
+	@Test void daredevilSpecialUsesTenAndThreeIndependentSuccessfulContactsEvenAtHighSpeed() {
+		var weapon = equip("life_for_a_daredevil");
+		when(player.getAttributeValue(Attributes.ATTACK_SPEED)).thenReturn(weapon.speed * 40);
+		var targets = new ArrayList<LivingEntity>();
+		for (int index = 0; index < 11; index++) targets.add(bladeTarget());
+		when(level.getEntitiesOfClass(eq(LivingEntity.class), any(AABB.class))).thenReturn(targets);
+		var friends = mock(CombatRelations.class);
+		try (var geo = mockStatic(GeoItem.class); var packets = mockStatic(PacketDistributor.class);
+		     var relations = mockStatic(CombatRelations.class)) {
+			relations.when(() -> CombatRelations.get(level.getServer())).thenReturn(friends);
+			assertSame(InteractionResult.CONSUME, weapon.use(level, player, InteractionHand.MAIN_HAND));
+			tick(101);
+			assertEquals(100F, CombatResources.balance(targets.getFirst(), Resource.SOUL));
+			tick(102);
+			tick(102);
+			for (int index = 0; index < targets.size(); index++) {
+				float expected = index < 3 ? 84 : index < 10 ? 92 : 100;
+				assertEquals(expected, CombatResources.balance(targets.get(index), Resource.SOUL));
+			}
+		}
+	}
+
+	@Test void daredevilRetriesARejectedHealthHitAndThenStopsForThatTarget() {
+		equip("life_for_a_daredevil");
+		var target = bladeTarget();
+		when(target.getAttribute(CombatAttributes.MAX_SOUL)).thenReturn(null);
+		var sources = mock(DamageSources.class);
+		var damage = mock(DamageSource.class);
+		when(player.damageSources()).thenReturn(sources);
+		when(sources.source(Daredevil.SOUL_COMPENSATION, player, player)).thenReturn(damage);
+		when(target.hurtServer(level, damage, 12F)).thenReturn(false, true);
+		when(level.getEntitiesOfClass(eq(LivingEntity.class), any(AABB.class))).thenReturn(List.of(target));
+		var friends = mock(CombatRelations.class);
+		try (var geo = mockStatic(GeoItem.class); var packets = mockStatic(PacketDistributor.class);
+		     var relations = mockStatic(CombatRelations.class)) {
+			relations.when(() -> CombatRelations.get(level.getServer())).thenReturn(friends);
+			click(100);
+			tick(104);
+			verify(target, never()).hurtServer(any(), any(), anyFloat());
+			tick(105);
+			tick(106);
+			tick(107);
+			verify(target, times(2)).hurtServer(level, damage, 12F);
+		}
+	}
+
+	@Test void daredevilApproachConsumesOnlyTheBufferedForwardPressAtItsOriginalYaw() {
+		equip("life_for_a_daredevil");
+		var target = bladeTarget();
+		var offAxis = bladeTarget();
+		when(target.position()).thenReturn(new Vec3(0, 0, 2.5));
+		when(offAxis.position()).thenReturn(new Vec3(2, 0, 0));
+		when(player.onGround()).thenReturn(true);
+		when(level.getEntitiesOfClass(eq(LivingEntity.class), any(AABB.class))).thenReturn(List.of(target, offAxis));
+		var friends = mock(CombatRelations.class);
+		try (var geo = mockStatic(GeoItem.class); var packets = mockStatic(PacketDistributor.class);
+		     var relations = mockStatic(CombatRelations.class)) {
+			relations.when(() -> CombatRelations.get(level.getServer())).thenReturn(friends);
+			click(100);
+			when(player.getLastClientInput()).thenReturn(new Input(true, false, false, false, false, false, false));
+			edge(104, true);
+			packets.verifyNoInteractions();
+			when(player.getYRot()).thenReturn(-90F);
+			when(player.getLastClientInput()).thenReturn(Input.EMPTY);
+			tick(107);
+			tick(118);
+			packets.verify(() -> PacketDistributor.sendToPlayer(player, new Daredevil.Approach(0, new Vec3(0, 0, 1.1))));
+			packets.verify(() -> PacketDistributor.sendToPlayer(eq(player), any(Daredevil.Approach.class)), times(1));
+		}
+	}
+
+	@Test void daredevilSpecialOnlyHitsDuringTheOriginalTwoWindows() {
+		var weapon = equip("life_for_a_daredevil");
+		var target = bladeTarget();
+		when(level.getEntitiesOfClass(eq(LivingEntity.class), any(AABB.class))).thenReturn(List.of(target));
+		var friends = mock(CombatRelations.class);
+		try (var geo = mockStatic(GeoItem.class); var packets = mockStatic(PacketDistributor.class);
+		     var relations = mockStatic(CombatRelations.class)) {
+			relations.when(() -> CombatRelations.get(level.getServer())).thenReturn(friends);
+			assertSame(InteractionResult.CONSUME, weapon.use(level, player, InteractionHand.MAIN_HAND));
+			tick(116);
+			assertEquals(100F, CombatResources.balance(target, Resource.SOUL));
+			tick(117);
+			assertEquals(92F, CombatResources.balance(target, Resource.SOUL));
+			tick(126);
+			tick(128);
+			assertEquals(92F, CombatResources.balance(target, Resource.SOUL));
+			tick(129);
+			tick(140);
+			assertEquals(84F, CombatResources.balance(target, Resource.SOUL));
+			tick(143);
+			assertTrue(weapon.onDroppedByPlayer(stack, player));
 		}
 	}
 

@@ -23,6 +23,7 @@ import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredRegister;
 import net.neoforged.neoforge.registries.NeoForgeRegistries;
 import org.joml.Quaternionf;
+import org.unitego.seedoflight.api.combat.ResourceBreaks;
 import org.unitego.seedoflight.api.combat.CombatRelations;
 import org.unitego.seedoflight.api.combat.EquipmentComponents;
 import org.unitego.seedoflight.api.combat.EquipmentDamageEvent;
@@ -102,7 +103,7 @@ final class Combo {
 		bus.addListener((RegisterPayloadHandlersEvent event) -> event.registrar("1").playToClient(Slash.TYPE, Slash.CODEC));
 		bus.addListener((RegisterPayloadHandlersEvent event) -> event.registrar("1").playToServer(Edge.TYPE, Edge.CODEC, (edge, context) -> {
 			if (!(context.player() instanceof ServerPlayer player) || !player.isAlive() || player.isSpectator()
-					|| player.getInventory().getSelectedSlot() != edge.slot || !handles(player.getMainHandItem())) return;
+					|| ResourceBreaks.preventsCombat(player) || player.getInventory().getSelectedSlot() != edge.slot || !handles(player.getMainHandItem())) return;
 			state(player).input(player, edge.press);
 		}));
 		NeoForge.EVENT_BUS.addListener((AttackEntityEvent event) -> {
@@ -112,7 +113,7 @@ final class Combo {
 			if (!(event.getEntity() instanceof ServerPlayer player)) return;
 			var combo = player.getExistingDataOrNull(STATE);
 			if (combo == null) return;
-			if (!combo.bound(player) || !player.isAlive() || player.isSpectator()) {
+			if (!combo.bound(player) || !player.isAlive() || player.isSpectator() || ResourceBreaks.preventsCombat(player)) {
 				player.removeData(VISUAL);
 				player.removeData(STATE);
 			}

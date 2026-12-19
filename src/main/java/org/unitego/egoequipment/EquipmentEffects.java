@@ -26,6 +26,7 @@ import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredRegister;
 import net.neoforged.neoforge.registries.NeoForgeRegistries;
+import org.unitego.seedoflight.api.combat.ResourceBreaks;
 import org.unitego.seedoflight.api.combat.CombatRelations;
 import org.unitego.seedoflight.api.combat.CombatAttributes;
 import org.unitego.seedoflight.api.combat.CombatResources;
@@ -190,7 +191,7 @@ final class EquipmentEffects {
 		boolean tick(ServerLevel level) {
 			if (level.getGameTime() < next) return true;
 			var actor = level.getServer().getPlayerList().getPlayer(owner);
-			if (actor == null || actor.level() != level || !actor.isAlive() || actor.isSpectator()
+			if (actor == null || actor.level() != level || !actor.isAlive() || actor.isSpectator() || ResourceBreaks.preventsCombat(actor)
 					|| key == null && (actor.getMainHandItem() != source || source.isEmpty())
 					|| !(level.getEntity(target) instanceof LivingEntity victim) || !victim.isAlive() || victim.isSpectator()
 					|| actor.isAlliedTo(victim) || CombatRelations.get(level.getServer()).allied(owner, target)

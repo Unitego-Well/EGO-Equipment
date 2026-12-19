@@ -13,6 +13,7 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.IEventBus;
 import org.joml.Quaternionf;
+import org.unitego.seedoflight.api.combat.ResourceBreaks;
 import org.unitego.seedoflight.api.combat.CombatRelations;
 import org.unitego.seedoflight.api.combat.CombatResources;
 import org.unitego.seedoflight.api.combat.CombatShields;
@@ -111,7 +112,7 @@ final class Skills {
 		}
 
 		private boolean advance(ServerLevel level, CombatRelations relations, ServerPlayer actor) {
-			if (!actor.isAlive() || actor.isSpectator()) return false;
+			if (!actor.isAlive() || actor.isSpectator() || ResourceBreaks.preventsCombat(actor)) return false;
 			double distance = Math.min(remaining, step());
 			remaining -= distance;
 			var end = start.add(direction.scale(distance));

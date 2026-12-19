@@ -22,6 +22,7 @@ import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.event.EventHooks;
 import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredRegister;
+import org.unitego.seedoflight.api.combat.ResourceBreaks;
 import org.unitego.seedoflight.api.combat.CombatRelations;
 import org.unitego.seedoflight.api.combat.CombatResources;
 import org.unitego.seedoflight.api.combat.CombatShields;
@@ -74,7 +75,7 @@ final class LoveAndHateStar extends Projectile implements ItemSupplier {
 		super.tick();
 		var movement = getDeltaMovement();
 		if (level() instanceof ServerLevel level) {
-			if (remainingTicks-- <= 0 || !(getOwner() instanceof LivingEntity owner)) {
+			if (remainingTicks-- <= 0 || !(getOwner() instanceof LivingEntity owner) || ResourceBreaks.preventsCombat(owner)) {
 				discard();
 				return;
 			}

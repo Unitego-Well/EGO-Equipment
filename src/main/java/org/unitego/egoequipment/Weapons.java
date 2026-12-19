@@ -27,6 +27,7 @@ import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent;
 import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import net.neoforged.neoforge.registries.DeferredRegister;
+import org.unitego.seedoflight.api.combat.ResourceBreaks;
 import org.unitego.seedoflight.api.combat.CombatShields;
 import org.unitego.seedoflight.api.combat.EquipmentDamageEvent;
 import org.unitego.seedoflight.api.combat.EquipmentComponents;
@@ -185,7 +186,7 @@ final class Weapons {
 		@Override public InteractionResult use(Level level, Player player, InteractionHand hand) {
 			if (skill == null || hand != InteractionHand.MAIN_HAND && !skill.dual()) return InteractionResult.PASS;
 			var stack = player.getItemInHand(hand);
-			if (player.isSpectator() || player.getCooldowns().isOnCooldown(stack)) return InteractionResult.FAIL;
+			if (player.isSpectator() || ResourceBreaks.preventsCombat(player) || player.getCooldowns().isOnCooldown(stack)) return InteractionResult.FAIL;
 			if (skill == Skills.LOVE) {
 				if (player instanceof ServerPlayer actor && !Combo.special(actor)) return InteractionResult.FAIL;
 			} else if (skill.windup() > 0) {
@@ -202,7 +203,7 @@ final class Weapons {
 		@Override public int getUseDuration(ItemStack stack, LivingEntity entity) { return skill == Skills.GUARD ? 20 : 72000; }
 		@Override public boolean releaseUsing(ItemStack stack, Level level, LivingEntity entity, int remaining) {
 			if (skill == null || skill == Skills.GUARD || !(entity instanceof ServerPlayer actor) || !actor.isAlive()
-					|| actor.isSpectator() || actor.getCooldowns().isOnCooldown(stack) || actor.getItemInHand(actor.getUsedItemHand()) != stack
+					|| actor.isSpectator() || ResourceBreaks.preventsCombat(actor) || actor.getCooldowns().isOnCooldown(stack) || actor.getItemInHand(actor.getUsedItemHand()) != stack
 					|| getUseDuration(stack, entity) - remaining < skill.windup()) return false;
 			cast(actor, stack);
 			return true;

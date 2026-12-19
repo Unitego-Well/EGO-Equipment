@@ -16,6 +16,7 @@ import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.item.ItemStack;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.attachment.AttachmentType;
 import net.neoforged.neoforge.common.NeoForge;
@@ -35,8 +36,6 @@ import org.unitego.seedoflight.api.combat.ResourceDamageEvent;
 import org.unitego.seedoflight.api.containment.WorkRisk.Channel;
 
 import java.util.ArrayDeque;
-import java.util.Collections;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -54,8 +53,9 @@ final class EquipmentEffects {
 			() -> AttachmentType.builder(() -> new Daily(-1, 0)).serialize(Daily.CODEC.fieldOf("equipment")).build());
 	private static final DeferredHolder<AttachmentType<?>, AttachmentType<EquipmentEffects>> QUEUE = DATA.register("ego_followups",
 			() -> AttachmentType.builder(EquipmentEffects::new).build());
+	static final DeferredHolder<AttachmentType<?>, AttachmentType<PeriodicDamage>> CONTINUOUS = DATA.register("continuous_damage",
+			() -> AttachmentType.builder(PeriodicDamage::new).serialize(PeriodicDamage.CODEC.fieldOf("effects")).build());
 	private static final ResourceKey<DamageType> REPEAT = ResourceKey.create(Registries.DAMAGE_TYPE, id("player_skill_physics"));
-	private static final ResourceKey<DamageType> PERIODIC = ResourceKey.create(Registries.DAMAGE_TYPE, id("continuous_damage"));
 	private static final DeferredHolder<MobEffect, MobEffect> FROST = effect("frost_slow", false, value -> value
 			.addAttributeModifier(Attributes.MOVEMENT_SPEED, id("ego_frost"), -0.3, ADD_MULTIPLIED_TOTAL));
 	private static final DeferredHolder<MobEffect, MobEffect> HUNTING = effect("red_eyes_hunting", true, value -> value
@@ -72,7 +72,6 @@ final class EquipmentEffects {
 			.addAttributeModifier(Attributes.ATTACK_SPEED, id("ego_smile"), 0.03, ADD_VALUE)
 			.addAttributeModifier(NeoForgeMod.SWIM_SPEED, id("ego_smile"), 0.03, ADD_VALUE));
 	private final ArrayDeque<Chain> chains = new ArrayDeque<>();
-	private final Map<Key, Chain> repeating = new HashMap<>();
 
 	private static Identifier id(String path) { return Identifier.fromNamespaceAndPath("lobecorp", path); }
 	private static DeferredHolder<MobEffect, MobEffect> effect(String name, boolean beneficial, UnaryOperator<MobEffect> setup) {
@@ -86,6 +85,8 @@ final class EquipmentEffects {
 		EFFECTS.register(bus);
 		DATA.register(bus);
 		NeoForge.EVENT_BUS.addListener(EquipmentEffects::tick);
+		NeoForge.EVENT_BUS.addListener(PeriodicDamage::tick);
+		NeoForge.EVENT_BUS.addListener(EventPriority.LOWEST, PeriodicDamage::death);
 		NeoForge.EVENT_BUS.addListener(EquipmentEffects::hurt);
 		NeoForge.EVENT_BUS.addListener(EquipmentEffects::daily);
 		NeoForge.EVENT_BUS.addListener((ResourceDamageEvent.Loss event) -> {
@@ -133,7 +134,7 @@ final class EquipmentEffects {
 		var level = owner.level();
 		if (!plan.later().isEmpty()) {
 			level.getData(QUEUE).chains.add(new Chain(owner.getUUID(), target.getUUID(), stack, plan.amounts().keySet().iterator().next(),
-					plan.later(), level.getGameTime() + 1, null));
+					plan.later(), level.getGameTime() + 1));
 		}
 		switch (pattern) {
 			case FROST, ADORATION -> target.addEffect(new MobEffectInstance(FROST, pattern == AttackPattern.FROST ? 60 : 100, 0, false, false, false));
@@ -155,55 +156,41 @@ final class EquipmentEffects {
 			}
 			default -> {}
 		}
-		Channel timed = switch (pattern) {
-			case GAZE -> Channel.PHYSICS;
-			case PLEASURE -> Channel.SPIRIT;
-			case ADORATION -> Channel.EROSION;
-			default -> null;
-		};
-		if (timed == null) return;
-		var state = level.getData(QUEUE);
-		var key = new Key(target.getUUID(), pattern);
-		var chain = new Chain(owner.getUUID(), target.getUUID(), ItemStack.EMPTY, timed, Collections.nCopies(5, 2F), level.getGameTime() + 20, key);
-		state.repeating.put(key, chain);
-		state.chains.add(chain);
+		PeriodicDamage.apply(owner, target, pattern);
 	}
 
-	private record Key(UUID target, AttackPattern pattern) {}
 	private static final class Chain {
 		private final UUID owner;
 		private final UUID target;
 		private final ItemStack source;
 		private final Channel channel;
 		private final List<Float> amounts;
-		private final Key key;
 		private long next;
 		private int index;
 
-		Chain(UUID owner, UUID target, ItemStack source, Channel channel, List<Float> amounts, long next, Key key) {
+		Chain(UUID owner, UUID target, ItemStack source, Channel channel, List<Float> amounts, long next) {
 			this.owner = owner;
 			this.target = target;
 			this.source = source;
 			this.channel = channel;
 			this.amounts = amounts;
 			this.next = next;
-			this.key = key;
 		}
 
 		boolean tick(ServerLevel level) {
 			if (level.getGameTime() < next) return true;
 			var actor = level.getServer().getPlayerList().getPlayer(owner);
 			if (actor == null || actor.level() != level || !actor.isAlive() || actor.isSpectator() || ResourceBreaks.preventsCombat(actor)
-					|| key == null && (actor.getMainHandItem() != source || source.isEmpty())
+					|| actor.getMainHandItem() != source || source.isEmpty()
 					|| !(level.getEntity(target) instanceof LivingEntity victim) || !victim.isAlive() || victim.isSpectator()
 					|| actor.isAlliedTo(victim) || CombatRelations.get(level.getServer()).allied(owner, target)
 					|| victim instanceof ServerPlayer other && !actor.canHarmPlayer(other)) return false;
 			float amount = CombatResources.resolve(victim, actor, Map.of(channel, amounts.get(index++)));
 			if (amount > 0) {
-				var damage = level.registryAccess().lookupOrThrow(Registries.DAMAGE_TYPE).getOrThrow(key == null ? REPEAT : PERIODIC);
+				var damage = level.registryAccess().lookupOrThrow(Registries.DAMAGE_TYPE).getOrThrow(REPEAT);
 				CombatShields.hurtResolved(level, victim, new DamageSource(damage, actor, actor), amount);
 			}
-			next += key == null ? 1 : 20;
+			next++;
 			return index < amounts.size() && victim.isAlive();
 		}
 	}
@@ -214,9 +201,7 @@ final class EquipmentEffects {
 		if (state == null) return;
 		for (int pending = state.chains.size(); pending > 0; pending--) {
 			var chain = state.chains.removeFirst();
-			if (chain.key != null && state.repeating.get(chain.key) != chain) continue;
 			if (chain.tick(level)) state.chains.addLast(chain);
-			else if (chain.key != null) state.repeating.remove(chain.key, chain);
 		}
 	}
 }

@@ -33,6 +33,7 @@ import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.common.damagesource.DamageContainer;
 import net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
+import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
 import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import net.neoforged.neoforge.event.tick.EntityTickEvent;
 import net.neoforged.neoforge.event.tick.LevelTickEvent;
@@ -44,6 +45,8 @@ import org.mockito.MockedStatic;
 import org.unitego.seedoflight.api.combat.CombatAttachments;
 import org.unitego.seedoflight.api.combat.CombatAttributes;
 import org.unitego.seedoflight.api.combat.CombatRelations;
+import org.unitego.seedoflight.api.combat.CombatShields;
+import org.unitego.seedoflight.api.containment.WorkRisk.Channel;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -149,7 +152,7 @@ class PeriodicDamageTest {
 		return ResourceKey.create(Registries.DAMAGE_TYPE, Identifier.fromNamespaceAndPath("lobecorp", name));
 	}
 
-	private void attack(String name) {
+	private LivingIncomingDamageEvent incoming(String name) {
 		var item = BuiltInRegistries.ITEM.getValue(Identifier.parse("lobecorp:" + name + "_weapon"));
 		var weapon = assertInstanceOf(Weapons.Weapon.class, item);
 		var stack = new ItemStack(Holder.direct(weapon, DataComponentMap.EMPTY));
@@ -158,8 +161,13 @@ class PeriodicDamageTest {
 		when(source.is(DamageTypes.PLAYER_ATTACK)).thenReturn(true);
 		when(source.getDirectEntity()).thenReturn(owner);
 		when(source.getEntity()).thenReturn(owner);
-		var event = NeoForge.EVENT_BUS.post(new LivingIncomingDamageEvent(target, new DamageContainer(source, 3)));
+		return NeoForge.EVENT_BUS.post(new LivingIncomingDamageEvent(target, new DamageContainer(source, 3)));
+	}
+
+	private void attack(String name) {
+		var event = incoming(name);
 		assertFalse(event.isCanceled());
+		NeoForge.EVENT_BUS.post(new LivingDamageEvent.Post(target, event.getContainer()));
 	}
 
 	private void ticks(int count) {
@@ -287,6 +295,40 @@ class PeriodicDamageTest {
 		checkHit(1, "spirit", 0.8F, returned);
 		entries.remove(PLEASURE);
 		assertEquals(entries, data.effects());
+	}
+
+	@Test void canceledOrFullyAbsorbedGazeDoesNotStartEitherDamageSequence() {
+		var canceled = incoming("gaze");
+		canceled.setCanceled(true);
+		levelTick(1);
+		assertFalse(data.hasData(CONTINUOUS));
+		var absorbed = incoming("gaze");
+		absorbed.setAmount(0);
+		NeoForge.EVENT_BUS.post(new LivingDamageEvent.Post(target, absorbed.getContainer()));
+		levelTick(2);
+		var shield = new CompoundTag();
+		shield.putFloat("amount", 3);
+		shield.putFloat("maximum", 3);
+		var pools = new CompoundTag();
+		pools.put("physics", shield);
+		var effect = CombatShields.effect(Channel.PHYSICS);
+		when(target.hasEffect(effect)).thenReturn(true);
+		when(target.getExistingDataOrNull(CombatAttachments.SHIELDS)).thenReturn(pools);
+		when(target.getData(CombatAttachments.SHIELDS)).thenReturn(pools);
+		var blocked = incoming("gaze");
+		assertEquals(0, blocked.getAmount());
+		verify(target).removeEffect(effect);
+		NeoForge.EVENT_BUS.post(new LivingDamageEvent.Post(target, blocked.getContainer()));
+		levelTick(3);
+		assertFalse(data.hasData(CONTINUOUS));
+		assertTrue(hits.isEmpty());
+	}
+
+	@Test void alliedTargetRejectsTheFirstStrikeBeforeChannelResolution() {
+		when(ledger.allied(ownerId, targetId)).thenReturn(true);
+		assertTrue(incoming("gaze").isCanceled());
+		verify(target, never()).getAttributeValue(CombatAttributes.PHYSICAL);
+		assertFalse(data.hasData(CONTINUOUS));
 	}
 
 	@Test void gazeKeepsEightStackBoundFollowUpsSeparateFromTheTargetClock() {

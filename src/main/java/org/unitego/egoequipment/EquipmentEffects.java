@@ -22,6 +22,7 @@ import net.neoforged.neoforge.attachment.AttachmentType;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.common.NeoForgeMod;
 import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
+import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import net.neoforged.neoforge.event.tick.LevelTickEvent;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 import net.neoforged.neoforge.registries.DeferredHolder;
@@ -37,8 +38,8 @@ import org.unitego.seedoflight.api.containment.WorkRisk.Channel;
 
 import java.util.ArrayDeque;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
+import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 
 import static net.minecraft.world.entity.ai.attributes.AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL;
@@ -71,6 +72,8 @@ final class EquipmentEffects {
 			.addAttributeModifier(Attributes.MOVEMENT_SPEED, id("ego_smile"), 0.003, ADD_VALUE)
 			.addAttributeModifier(Attributes.ATTACK_SPEED, id("ego_smile"), 0.03, ADD_VALUE)
 			.addAttributeModifier(NeoForgeMod.SWIM_SPEED, id("ego_smile"), 0.03, ADD_VALUE));
+	private static final ScopedValue<ResourceLoss> RESOLVING = ScopedValue.newInstance();
+	private final ArrayDeque<FirstHit> pending = new ArrayDeque<>();
 	private final ArrayDeque<Chain> chains = new ArrayDeque<>();
 
 	private static Identifier id(String path) { return Identifier.fromNamespaceAndPath("lobecorp", path); }
@@ -90,6 +93,9 @@ final class EquipmentEffects {
 		NeoForge.EVENT_BUS.addListener(EquipmentEffects::hurt);
 		NeoForge.EVENT_BUS.addListener(EquipmentEffects::daily);
 		NeoForge.EVENT_BUS.addListener((ResourceDamageEvent.Loss event) -> {
+			if (RESOLVING.isBound() && RESOLVING.get().target == event.target() && event.amount() > 0) {
+				RESOLVING.get().lost = true;
+			}
 			if (event.target().isAlive() && holding(event.target(), AttackPattern.CENSORED)) {
 				CombatResources.restore(event.target(), event.resource(), event.amount() * 0.4F);
 			}
@@ -119,7 +125,10 @@ final class EquipmentEffects {
 
 	private static void hurt(LivingDamageEvent.Post event) {
 		var target = event.getEntity();
-		if (!(target.level() instanceof ServerLevel level) || event.getHealthDamage() <= 0) return;
+		if (!(target.level() instanceof ServerLevel level)) return;
+		var queue = level.getExistingDataOrNull(QUEUE);
+		if (queue != null) queue.finish(event);
+		if (event.getHealthDamage() <= 0) return;
 		if (target.isAlive() && holding(target, AttackPattern.CENSORED)) target.heal(event.getHealthDamage() * 0.4F);
 		if (!target.isAlive() && event.getSource().getEntity() instanceof ServerPlayer player && holding(player, AttackPattern.SMILE)
 				&& (event.getSource().getDirectEntity() == player || event.getSource().is(REPEAT))) {
@@ -129,21 +138,73 @@ final class EquipmentEffects {
 		}
 	}
 
-	static void contact(ServerPlayer owner, LivingEntity target, ItemStack stack, AttackPattern pattern, AttackPattern.Plan plan) {
-		if (plan.hits() == 0 || !target.isAlive()) return;
-		var level = owner.level();
-		if (!plan.later().isEmpty()) {
-			level.getData(QUEUE).chains.add(new Chain(owner.getUUID(), target.getUUID(), stack, plan.channels(),
-					plan.later(), level.getGameTime() + 1));
+	static void goldRush(ServerPlayer owner) {
+		if (owner.getRandom().nextFloat() >= 0.1F) return;
+		owner.addEffect(new MobEffectInstance(POWER, 240, 0, false, false, false));
+		owner.addEffect(new MobEffectInstance(COST, 2400, 0, false, false, false));
+	}
+
+	// 光之种在 resolve 内同步报告实际扣减，返还资源前记录，嵌套结算各自计数。
+	private static final class ResourceLoss {
+		private final LivingEntity target;
+		private boolean lost;
+
+		ResourceLoss(LivingEntity target) { this.target = target; }
+
+		float resolve(ServerPlayer owner, AttackPattern.Plan plan) {
+			return ScopedValue.where(RESOLVING, this).call(() -> plan.resolve(target, owner));
 		}
+	}
+
+	private record FirstHit(LivingIncomingDamageEvent incoming, ServerPlayer owner, ItemStack stack,
+	                        AttackPattern pattern, AttackPattern.Plan plan, boolean resourceLoss, long next) {}
+
+	static void firstHit(LivingIncomingDamageEvent event, ServerPlayer owner, ItemStack stack,
+	                     AttackPattern pattern, AttackPattern.Plan plan) {
+		var loss = new ResourceLoss(event.getEntity());
+		float amount = loss.resolve(owner, plan);
+		CombatShields.setResolved(event, amount);
+		// 全吸收也可能收到 Post，仍需和同一来源的外层攻击分开配对。
+		var level = owner.level();
+		level.getData(QUEUE).pending.addFirst(new FirstHit(event, owner, stack, pattern, plan, loss.lost, level.getGameTime() + 1));
+	}
+
+	private void finish(LivingDamageEvent.Post event) {
+		// Post 不再暴露容器。按来源实例与受击者逆序配对，先移除再执行可重入的命中效果。
+		for (var iterator = pending.iterator(); iterator.hasNext();) {
+			var hit = iterator.next();
+			if (hit.incoming.getSource() != event.getSource() || hit.incoming.getEntity() != event.getEntity()) continue;
+			iterator.remove();
+			if (hit.incoming.isCanceled()) continue;
+			if (event.getHealthDamage() > 0 || hit.resourceLoss) accept(hit);
+			return;
+		}
+	}
+
+	private void accept(FirstHit hit) {
+		var target = hit.incoming.getEntity();
+		if (hit.plan.hits() == 0 || !target.isAlive() || hit.owner.level() != target.level()) return;
+		if (!hit.plan.later().isEmpty()) {
+			chains.add(new Chain(hit.owner.getUUID(), target.getUUID(), hit.stack, hit.plan.channels(), hit.plan.later(), hit.next));
+		}
+		contact(hit.owner, target, hit.pattern);
+	}
+
+	static void projectile(ServerPlayer owner, LivingEntity target, ItemStack stack, AttackPattern.Plan plan,
+	                       Supplier<DamageSource> source) {
+		var loss = new ResourceLoss(target);
+		float amount = loss.resolve(owner, plan);
+		float before = target.getHealth();
+		boolean hurt = amount > 0 && CombatShields.hurtResolved(owner.level(), target, source.get(), amount);
+		if (target.isAlive() && (loss.lost || hurt && target.getHealth() < before)
+				&& stack.getItem() instanceof Weapons.Weapon weapon) {
+			contact(owner, target, weapon.pattern);
+		}
+	}
+
+	private static void contact(ServerPlayer owner, LivingEntity target, AttackPattern pattern) {
 		switch (pattern) {
 			case FROST, ADORATION -> target.addEffect(new MobEffectInstance(FROST, pattern == AttackPattern.FROST ? 60 : 100, 0, false, false, false));
-			case GOLD -> {
-				if (owner.getRandom().nextFloat() < 0.1F) {
-					owner.addEffect(new MobEffectInstance(POWER, 240));
-					owner.addEffect(new MobEffectInstance(COST, 2400));
-				}
-			}
 			case HUNTING -> {
 				var effect = owner.getEffect(HUNTING);
 				if (effect != null && effect.getDuration() < 100) owner.addEffect(new MobEffectInstance(HUNTING,
@@ -177,9 +238,8 @@ final class EquipmentEffects {
 			var actor = level.getServer().getPlayerList().getPlayer(owner);
 			if (actor == null || actor.level() != level || !actor.isAlive() || actor.isSpectator() || ResourceBreaks.preventsCombat(actor)
 					|| actor.getMainHandItem() != source || source.isEmpty()
-					|| !(level.getEntity(target) instanceof LivingEntity victim) || !victim.isAlive() || victim.isSpectator()
-					|| actor.isAlliedTo(victim) || CombatRelations.get(level.getServer()).allied(owner, target)
-					|| victim instanceof ServerPlayer other && !actor.canHarmPlayer(other)) return false;
+					|| !(level.getEntity(target) instanceof LivingEntity victim)
+					|| !Combo.validTarget(actor, victim, CombatRelations.get(level.getServer()))) return false;
 			float amount = CombatResources.resolve(victim, actor, AttackPattern.Plan.amounts(channels, amounts.get(index++)));
 			if (amount > 0) {
 				var damage = level.registryAccess().lookupOrThrow(Registries.DAMAGE_TYPE).getOrThrow(REPEAT);
@@ -194,6 +254,11 @@ final class EquipmentEffects {
 		if (!(event.getLevel() instanceof ServerLevel level)) return;
 		var state = level.getExistingDataOrNull(QUEUE);
 		if (state == null) return;
+		// 原版无敌帧可能在纯资源扣减后跳过 Post。刻末只接收未取消的实损，其余入伤记录直接释放。
+		for (int pending = state.pending.size(); pending > 0; pending--) {
+			var hit = state.pending.removeLast();
+			if (hit.resourceLoss && !hit.incoming.isCanceled()) state.accept(hit);
+		}
 		for (int pending = state.chains.size(); pending > 0; pending--) {
 			var chain = state.chains.removeFirst();
 			if (chain.tick(level)) state.chains.addLast(chain);

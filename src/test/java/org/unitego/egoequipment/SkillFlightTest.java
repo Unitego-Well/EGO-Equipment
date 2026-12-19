@@ -16,6 +16,7 @@ import net.minecraft.world.damagesource.DamageSources;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
@@ -31,9 +32,11 @@ import org.mockito.ArgumentCaptor;
 import org.unitego.seedoflight.api.combat.CombatAttachments;
 import org.unitego.seedoflight.api.combat.CombatRelations;
 import org.unitego.seedoflight.api.combat.CombatAttributes;
+import org.unitego.seedoflight.api.combat.CombatResources;
 import org.unitego.seedoflight.api.containment.WorkRisk.Channel;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.function.Predicate;
 
@@ -53,6 +56,8 @@ class SkillFlightTest {
 		var border = mock(WorldBorder.class);
 		when(level.dimension()).thenReturn(Level.OVERWORLD);
 		when(level.getEntity(owner)).thenReturn(actor);
+		when(actor.level()).thenReturn(level);
+		when(actor.getUUID()).thenReturn(owner);
 		when(actor.isAlive()).thenReturn(true);
 		when(actor.damageSources()).thenReturn(sources);
 		when(sources.indirectMagic(actor, actor)).thenReturn(damage);
@@ -62,9 +67,14 @@ class SkillFlightTest {
 	}
 
 	private LivingEntity target(double distance) {
-		var entity = mock(LivingEntity.class);
+		return target(distance, mock(LivingEntity.class));
+	}
+
+	private LivingEntity target(double distance, LivingEntity entity) {
 		when(entity.getMainHandItem()).thenReturn(ItemStack.EMPTY);
 		when(entity.isAlive()).thenReturn(true);
+		when(entity.isAttackable()).thenReturn(true);
+		when(entity.attackable()).thenReturn(true);
 		when(entity.level()).thenReturn(level);
 		when(entity.getUUID()).thenReturn(UUID.randomUUID());
 		when(entity.position()).thenReturn(new Vec3(0, -1, distance + 0.5));
@@ -139,8 +149,10 @@ class SkillFlightTest {
 		verify(ally, never()).hurtServer(any(), any(), anyFloat());
 	}
 
-	@Test void magicRetainsTheOriginalAmountAndDoesNotHitOneEntityTwice() {
+	@Test void magicPiercesAnAllyOnceWithTheOriginalAmount() {
 		var crossing = target(2.8);
+		when(actor.isAlliedTo(crossing)).thenReturn(true);
+		when(relations.allied(owner, crossing.getUUID())).thenReturn(true);
 		when(level.getGameTime()).thenReturn(120L);
 		when(crossing.getId()).thenReturn(37);
 		crossing.yBodyRot = 90;
@@ -163,6 +175,34 @@ class SkillFlightTest {
 		verify(actor, never()).getMainHandItem();
 		verify(level, never()).clip(any());
 		assertEquals(7, crossing.getPersistentData().getFloatOr("containment:rationality", -1));
+	}
+
+	@Test void soundOfAStarFiltersNeutralsAndEachPiercingSegmentRemembersItsOwnHits() {
+		var neutral = target(1);
+		var ally = target(2);
+		var attacker = target(3);
+		var hostile = target(4, mock(LivingEntity.class, withSettings().extraInterfaces(Enemy.class)));
+		var enemy = target(9.8);
+		when(actor.getLastHurtByMob()).thenReturn(attacker);
+		when(relations.allied(owner, ally.getUUID())).thenReturn(true);
+		when(relations.enemies(owner, ally.getUUID())).thenReturn(true);
+		when(relations.enemies(owner, enemy.getUUID())).thenReturn(true);
+		candidates(neutral, ally, attacker, hostile, enemy);
+		var miss = mock(BlockHitResult.class);
+		when(miss.getType()).thenReturn(HitResult.Type.MISS);
+		when(level.clip(any())).thenReturn(miss);
+		var plan = new AttackPattern.Plan(List.of(Channel.SPIRIT), 8, List.of(9F, 11F));
+		var flight = new Skills.Flight(owner, Skills.STAR, plan, ItemStack.EMPTY, Vec3.ZERO, forward);
+		try (var combat = mockStatic(CombatResources.class)) {
+			assertTrue(flight.advance(level, relations));
+			assertTrue(flight.advance(level, relations));
+			for (var victim : List.of(attacker, hostile, enemy)) {
+				for (float value : List.of(8F, 9F, 11F)) {
+					combat.verify(() -> CombatResources.resolve(victim, actor, Map.of(Channel.SPIRIT, value)));
+				}
+			}
+			combat.verifyNoMoreInteractions();
+		}
 	}
 
 	@Test void magicUsesTheCasterAtImpactForBothHealthAndMind() {

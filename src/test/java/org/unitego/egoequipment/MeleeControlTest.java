@@ -22,6 +22,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.server.players.PlayerList;
 import net.minecraft.tags.DamageTypeTags;
+import net.minecraft.util.RandomSource;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.damagesource.DamageSource;
@@ -70,9 +71,11 @@ import org.unitego.seedoflight.api.combat.CombatResources;
 import org.unitego.seedoflight.api.combat.CombatShields;
 import org.unitego.seedoflight.api.combat.EntitySkillCooldownClock;
 import org.unitego.seedoflight.api.combat.EquipmentComponents;
+import org.unitego.seedoflight.api.combat.EquipmentDamageEvent;
 import org.unitego.seedoflight.api.combat.ResourceDamageEvent.Resource;
 import org.unitego.seedoflight.api.control.Stun;
 import org.unitego.seedoflight.api.transform.LcTransform;
+import org.unitego.seedoflight.api.virtual.VirtualSpace;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -91,6 +94,7 @@ class MeleeControlTest {
 	private final Inventory inventory = mock(Inventory.class);
 	private final ItemCooldowns cooldowns = mock(ItemCooldowns.class);
 	private final AttachmentHolder data = new AttachmentHolder() {};
+	private final RandomSource random = mock(RandomSource.class);
 	private final WeaponClips clips = new WeaponClips();
 	private final AttributeInstance speed = new AttributeInstance(Attributes.MOVEMENT_SPEED, ignored -> {});
 	private long now = 100;
@@ -106,7 +110,17 @@ class MeleeControlTest {
 		when(server.getServerResources()).thenReturn(new MinecraftServer.ReloadableResources(null, managers));
 		when(managers.getListener(WeaponClips.KEY)).thenReturn(clips);
 		when(level.getGameTime()).thenAnswer(call -> now);
+		var attachments = new AttachmentHolder() {};
+		when(level.getData(ArgumentMatchers.<Supplier<AttachmentType<Object>>>any())).thenAnswer(call -> {
+			Supplier<AttachmentType<Object>> type = call.getArgument(0);
+			return attachments.getData(type);
+		});
+		when(level.getExistingDataOrNull(ArgumentMatchers.<Supplier<AttachmentType<Object>>>any())).thenAnswer(call -> {
+			Supplier<AttachmentType<Object>> type = call.getArgument(0);
+			return attachments.getExistingDataOrNull(type);
+		});
 		when(player.level()).thenReturn(level);
+		when(player.getRandom()).thenReturn(random);
 		when(player.getInventory()).thenReturn(inventory);
 		when(player.getCooldowns()).thenReturn(cooldowns);
 		when(player.getMainHandItem()).thenAnswer(call -> stack);
@@ -189,6 +203,7 @@ class MeleeControlTest {
 
 	@Test void nativeWeaponAndOrdinaryAttackEachApplyTheIncomingMultiplierOnce() {
 		var target = mock(LivingEntity.class);
+		when(target.isAlive()).thenReturn(true);
 		var taken = new AttributeInstance(CombatAttributes.DAMAGE_TAKEN, ignored -> {});
 		taken.setBaseValue(0.5);
 		when(target.getAttribute(CombatAttributes.DAMAGE_TAKEN)).thenReturn(taken);
@@ -198,7 +213,11 @@ class MeleeControlTest {
 		when(target.getAttributeValue(CombatAttributes.PHYSICAL)).thenReturn(2D);
 		when(target.getAttributeValue(CombatAttributes.PHYSICAL_DEFENSE)).thenReturn(1D);
 		equip("detonating_baton");
-		assertEquals(7, melee(target, source, 8));
+		try (var relations = mockStatic(CombatRelations.class)) {
+			var server = level.getServer();
+			relations.when(() -> CombatRelations.get(server)).thenReturn(mock(CombatRelations.class));
+			assertEquals(7, melee(target, source, 8));
+		}
 		when(target.hurtServer(level, source, 7)).thenAnswer(call -> {
 			assertEquals(7, melee(target, source, 7));
 			return true;
@@ -232,15 +251,6 @@ class MeleeControlTest {
 		when(target.getAttribute(CombatAttributes.MAX_RATIONALITY)).thenReturn(mock(AttributeInstance.class));
 		when(target.getAttributeValue(CombatAttributes.MAX_RATIONALITY)).thenReturn(20D);
 		when(target.getAttributeValue(CombatAttributes.SPIRIT)).thenReturn(1D);
-		var attachments = new AttachmentHolder() {};
-		when(level.getData(ArgumentMatchers.<Supplier<AttachmentType<Object>>>any())).thenAnswer(call -> {
-			Supplier<AttachmentType<Object>> type = call.getArgument(0);
-			return attachments.getData(type);
-		});
-		when(level.getExistingDataOrNull(ArgumentMatchers.<Supplier<AttachmentType<Object>>>any())).thenAnswer(call -> {
-			Supplier<AttachmentType<Object>> type = call.getArgument(0);
-			return attachments.getExistingDataOrNull(type);
-		});
 		try (var relations = mockStatic(CombatRelations.class)) {
 			var ledger = mock(CombatRelations.class);
 			relations.when(() -> CombatRelations.get(server)).thenReturn(ledger);
@@ -255,6 +265,25 @@ class MeleeControlTest {
 			NeoForge.EVENT_BUS.post(new LevelTickEvent.Post(() -> true, level));
 			assertEquals(8, balances.getFloatOr("containment:rationality", -1));
 		}
+	}
+
+	@Test void goldRushRollsOnceOnAcceptedAttackEvenWithoutDamage() {
+		equip("gold_rush");
+		var target = mock(LivingEntity.class);
+		when(random.nextFloat()).thenReturn(0.1F, 0.099F);
+		var canceled = new AttackEntityEvent(player, target);
+		canceled.setCanceled(true);
+		NeoForge.EVENT_BUS.post(canceled);
+		new Combo.Miss(0).accept(player);
+		verify(random, never()).nextFloat();
+		assertFalse(NeoForge.EVENT_BUS.post(new AttackEntityEvent(player, target)).isCanceled());
+		verify(player, never()).addEffect(any(MobEffectInstance.class));
+		assertFalse(NeoForge.EVENT_BUS.post(new AttackEntityEvent(player, target)).isCanceled());
+		verify(random, times(2)).nextFloat();
+		verify(player).addEffect(argThat(effect -> effect.getDuration() == 240
+				&& effect.getEffect().is(Identifier.parse("lobecorp:ego_gold_rush_power"))));
+		verify(player).addEffect(argThat(effect -> effect.getDuration() == 2400
+				&& effect.getEffect().is(Identifier.parse("lobecorp:ego_gold_rush_cost"))));
 	}
 
 	@Test void nativeHitsAndMissesUseOnlyTheOriginalMeleeDefinitions() {
@@ -502,6 +531,35 @@ class MeleeControlTest {
 		}
 	}
 
+	@Test void staffReadsTheTurnAndChangedAttackAttributeOnTheFiringTick() {
+		equip("in_the_name_of_love_and_hate");
+		when(level.getServer().isSameThread()).thenReturn(true);
+		var attack = new AttributeInstance(Attributes.ATTACK_DAMAGE, ignored -> {});
+		attack.setBaseValue(7);
+		when(player.getAttribute(Attributes.ATTACK_DAMAGE)).thenReturn(attack);
+		var fired = new ArrayList<Float>();
+		Consumer<EquipmentDamageEvent> observe = event -> {
+			if (event.wearer() == player) fired.add(event.amount());
+		};
+		try (var geo = mockStatic(GeoItem.class); var relations = mockStatic(CombatRelations.class)) {
+			edge(100, true);
+			tick(107);
+			var space = VirtualSpace.of(level);
+			assertEquals(0, space.size());
+			when(player.getYRot()).thenReturn(90F);
+			attack.setBaseValue(11);
+			NeoForge.EVENT_BUS.addListener(observe);
+			try {
+				tick(108);
+			} finally {
+				NeoForge.EVENT_BUS.unregister(observe);
+			}
+			assertEquals(List.of(11F), fired);
+			assertEquals(1, space.size());
+			assertEquals(0, space.find(1).world().position().distanceTo(new Vec3(0.5, 1, 0)), 1e-6);
+		}
+	}
+
 	@Test void staffCanChainAtRecoveryButTheReturnKeepsItsFullSoftRecovery() {
 		equip("in_the_name_of_love_and_hate");
 		try (var geo = mockStatic(GeoItem.class); var packets = mockStatic(PacketDistributor.class);
@@ -510,7 +568,7 @@ class MeleeControlTest {
 			tick(107);
 			skills.verifyNoInteractions();
 			tick(108);
-			skills.verify(() -> Skills.stars(player, 6.5F, 0, 0, false));
+			skills.verify(() -> Skills.stars(player, stack, false));
 			edge(110, true);
 			tick(113);
 			assertEquals(Combo.Motion.STAFF, visual().action().orElseThrow());
@@ -519,7 +577,7 @@ class MeleeControlTest {
 			assertEquals(114, visual().started());
 			when(player.getLastClientMoveIntent()).thenReturn(new Vec3(1, 0, 0));
 			tick(126);
-			skills.verify(() -> Skills.stars(player, 6.5F, 0, 0, false), times(2));
+			skills.verify(() -> Skills.stars(player, stack, false), times(2));
 			tick(134);
 			halfSpeed();
 			tick(135);
@@ -735,7 +793,7 @@ class MeleeControlTest {
 			skills.verifyNoInteractions();
 			tick(151);
 			tick(166);
-			skills.verify(() -> Skills.stars(player, 6.5F, 0, 0, true));
+			skills.verify(() -> Skills.stars(player, stack, true));
 			halfSpeed();
 			tick(167);
 			cleared();

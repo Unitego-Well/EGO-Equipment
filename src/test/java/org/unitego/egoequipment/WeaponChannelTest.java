@@ -2,23 +2,34 @@ package org.unitego.egoequipment;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
+import net.minecraft.core.Registry;
+import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.component.DataComponentMap;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.players.PlayerList;
+import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.damagesource.DamageType;
 import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.ai.attributes.AttributeInstance;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.CustomData;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.border.WorldBorder;
 import net.minecraft.world.phys.AABB;
@@ -29,11 +40,15 @@ import net.neoforged.neoforge.attachment.AttachmentHolder;
 import net.neoforged.neoforge.attachment.AttachmentType;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.common.damagesource.DamageContainer;
+import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
 import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import net.neoforged.neoforge.event.tick.LevelTickEvent;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
+import org.mockito.MockedStatic;
 import org.unitego.seedoflight.api.combat.CombatAttributes;
 import org.unitego.seedoflight.api.combat.CombatRelations;
 import org.unitego.seedoflight.api.combat.CombatResources;
@@ -42,6 +57,7 @@ import org.unitego.seedoflight.api.combat.EquipmentComponents;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -55,16 +71,24 @@ class WeaponChannelTest {
 	private final ServerLevel level = mock(ServerLevel.class);
 	private final MinecraftServer server = mock(MinecraftServer.class);
 	private final DamageSource attack = mock(DamageSource.class);
+	private final CombatRelations ledger = mock(CombatRelations.class);
+	private MockedStatic<CombatRelations> relations;
 	private ItemStack stack;
 	private long time = 100;
 
 	@BeforeEach void setup() {
+		relations = mockStatic(CombatRelations.class);
+		relations.when(() -> CombatRelations.get(server)).thenReturn(ledger);
 		when(owner.getRandom()).thenReturn(random);
 		when(owner.isAlive()).thenReturn(true);
 		when(owner.isCreative()).thenReturn(true);
 		when(owner.getMainHandItem()).thenAnswer(call -> stack);
 		when(owner.level()).thenReturn(level);
 		when(target.isAlive()).thenReturn(true);
+		when(target.isAttackable()).thenReturn(true);
+		when(target.attackable()).thenReturn(true);
+		doReturn(EntityType.COW).when(target).getType();
+		when(target.getPersistentData()).thenReturn(new CompoundTag());
 		when(target.level()).thenReturn(level);
 		when(target.getMainHandItem()).thenReturn(ItemStack.EMPTY);
 		when(target.getAttributeValue(CombatAttributes.DAMAGE_TAKEN)).thenReturn(1D);
@@ -93,6 +117,8 @@ class WeaponChannelTest {
 		});
 	}
 
+	@AfterEach void close() { relations.close(); }
+
 	private static ItemStack weapon(String name) {
 		var item = BuiltInRegistries.ITEM.getValue(Identifier.parse("lobecorp:" + name + "_weapon"));
 		var weapon = assertInstanceOf(Weapons.Weapon.class, item);
@@ -111,6 +137,11 @@ class WeaponChannelTest {
 
 	private LivingIncomingDamageEvent hit() {
 		return NeoForge.EVENT_BUS.post(new LivingIncomingDamageEvent(target, new DamageContainer(attack, 4)));
+	}
+
+	private void finish(LivingIncomingDamageEvent event) {
+		assertFalse(event.isCanceled());
+		NeoForge.EVENT_BUS.post(new LivingDamageEvent.Post(target, event.getContainer()));
 	}
 
 	private void tick() {
@@ -142,17 +173,87 @@ class WeaponChannelTest {
 		assertEquals(legacy("FIXED", "SPIRIT"), frost.get(EquipmentComponents.CHANNELS.get()));
 		stack = new ItemStack(Holder.direct(frost.getItem(), DataComponentMap.EMPTY));
 		when(target.getAttributeValue(CombatAttributes.SPIRIT)).thenReturn(1D);
-		assertEquals(2, hit().getAmount());
+		var incoming = hit();
+		assertEquals(2, incoming.getAmount());
+		verify(target, never()).addEffect(any(MobEffectInstance.class));
+		finish(incoming);
 		verify(target).addEffect(argThat((MobEffectInstance effect) -> effect.getDuration() == 60
 				&& effect.getEffect().is(Identifier.parse("lobecorp:ego_frost_slow"))));
 	}
 
+	@Test void absorbedAndCanceledNestedHitsCannotConsumeTheOuterHitFromTheSameSource() {
+		stack = weapon("frost_splinter");
+		when(target.getAttributeValue(CombatAttributes.SPIRIT)).thenReturn(1D, 0D, 1D);
+		var outer = hit();
+		var absorbed = hit();
+		assertEquals(0, absorbed.getAmount());
+		finish(absorbed);
+		hit().setCanceled(true);
+		verify(target, never()).addEffect(any(MobEffectInstance.class));
+		finish(outer);
+		tick();
+		verify(target).addEffect(any(MobEffectInstance.class));
+	}
+
+	@Test void twoResourceLossesAndHealthDamageOnlyStartOneChain() {
+		stack = weapon("amita");
+		stack.set(EquipmentComponents.CHANNELS.get(), legacy("SIMULTANEOUS", "PHYSICS", "SPIRIT", "THE_SOUL"));
+		when(target.getAttribute(CombatAttributes.MAX_RATIONALITY)).thenReturn(mock(AttributeInstance.class));
+		when(target.getAttribute(CombatAttributes.MAX_SOUL)).thenReturn(mock(AttributeInstance.class));
+		when(target.getAttributeValue(CombatAttributes.MAX_RATIONALITY)).thenReturn(20D);
+		when(target.getAttributeValue(CombatAttributes.MAX_SOUL)).thenReturn(20D);
+		when(target.getAttributeValue(CombatAttributes.PHYSICAL)).thenReturn(1D);
+		when(target.getAttributeValue(CombatAttributes.SPIRIT)).thenReturn(1D);
+		when(target.getAttributeValue(CombatAttributes.SOUL)).thenReturn(1D);
+		var incoming = hit();
+		assertEquals(4, incoming.getAmount());
+		assertEquals(16, target.getPersistentData().getFloatOr("containment:rationality", -1));
+		assertEquals(16, target.getPersistentData().getFloatOr("containment:soul", -1));
+		finish(incoming);
+		try (var combat = mockStatic(CombatResources.class)) {
+			tick();
+			tick();
+			tick();
+			combat.verify(() -> CombatResources.resolve(target, owner, Map.of(PHYSICS, 4F, SPIRIT, 4F, THE_SOUL, 4F)), times(2));
+		}
+	}
+
+	@Test void canceledResourceHitCannotApplyFrostAtTickEnd() {
+		stack = weapon("frost_splinter");
+		when(target.getAttribute(CombatAttributes.MAX_RATIONALITY)).thenReturn(mock(AttributeInstance.class));
+		when(target.getAttributeValue(CombatAttributes.MAX_RATIONALITY)).thenReturn(20D);
+		when(target.getAttributeValue(CombatAttributes.SPIRIT)).thenReturn(1D);
+		var canceled = hit();
+		canceled.setCanceled(true);
+		tick();
+		verify(target, never()).addEffect(any(MobEffectInstance.class));
+		var valid = hit();
+		assertEquals(0, valid.getAmount());
+		finish(valid);
+		tick();
+		verify(target).addEffect(any(MobEffectInstance.class));
+	}
+
+	@Test void lowHealthFriendlyFireUsesTheSameBoundaryAsTheWeaponBonus() {
+		when(ledger.allied(owner.getUUID(), target.getUUID())).thenReturn(true);
+		when(owner.getMaxHealth()).thenReturn(20F);
+		when(owner.getHealth()).thenReturn(10F);
+		when(target.getAttributeValue(CombatAttributes.PHYSICAL)).thenReturn(1D);
+		stack = weapon("crimson_scar");
+		assertTrue(hit().isCanceled());
+		stack = weapon("cobalt_scar");
+		assertEquals(6, hit().getAmount());
+		when(owner.getHealth()).thenReturn(9F);
+		stack = weapon("crimson_scar");
+		assertEquals(6, hit().getAmount());
+	}
+
 	@Test void simultaneousColorsKeepTheFullAmountAndSurviveMutationBetweenHits() {
-		stack = weapon("engulfing_dream");
+		stack = weapon("amita");
 		stack.set(EquipmentComponents.CHANNELS.get(), legacy("SIMULTANEOUS", "THE_SOUL", "SPIRIT", "THE_SOUL"));
-		try (var combat = mockStatic(CombatResources.class); var relations = mockStatic(CombatRelations.class)) {
-			relations.when(() -> CombatRelations.get(server)).thenReturn(mock(CombatRelations.class));
-			assertFalse(hit().isCanceled());
+		try (var combat = mockStatic(CombatResources.class)) {
+			combat.when(() -> CombatResources.resolve(target, owner, Map.of(THE_SOUL, 4F, SPIRIT, 4F))).thenReturn(4F, 0F);
+			finish(hit());
 			stack.set(EquipmentComponents.CHANNELS.get(), legacy("FIXED", "EROSION"));
 			tick();
 			tick();
@@ -163,17 +264,18 @@ class WeaponChannelTest {
 	}
 
 	@Test void randomUsesOneDrawPerBurstAndReplacingTheSourceCancelsOutstandingHits() {
-		stack = weapon("engulfing_dream");
+		stack = weapon("amita");
 		stack.set(EquipmentComponents.CHANNELS.get(), legacy("RANDOM", "PHYSICS", "EROSION"));
 		when(random.nextInt(2)).thenReturn(1, 0);
-		try (var combat = mockStatic(CombatResources.class); var relations = mockStatic(CombatRelations.class)) {
-			relations.when(() -> CombatRelations.get(server)).thenReturn(mock(CombatRelations.class));
-			hit();
+		try (var combat = mockStatic(CombatResources.class)) {
+			combat.when(() -> CombatResources.resolve(target, owner, Map.of(EROSION, 4F))).thenReturn(4F, 0F);
+			combat.when(() -> CombatResources.resolve(target, owner, Map.of(PHYSICS, 4F))).thenReturn(4F);
+			finish(hit());
 			tick();
 			tick();
 			verify(random).nextInt(2);
 			combat.verify(() -> CombatResources.resolve(target, owner, Map.of(EROSION, 4F)), times(3));
-			hit();
+			finish(hit());
 			stack = stack.copy();
 			tick();
 			tick();
@@ -210,6 +312,8 @@ class WeaponChannelTest {
 		when(server.isSameThread()).thenReturn(true);
 		when(level.dimension()).thenReturn(Level.OVERWORLD);
 		when(owner.getEyePosition()).thenReturn(Vec3.ZERO);
+		when(owner.getBoundingBox()).thenReturn(new AABB(-0.3, -1, -0.3, 0.3, 1, 0.3));
+		when(owner.getMainArm()).thenReturn(HumanoidArm.RIGHT);
 		when(owner.getLookAngle()).thenReturn(new Vec3(0, 0, 1));
 		var border = mock(WorldBorder.class);
 		when(level.getWorldBorder()).thenReturn(border);
@@ -219,7 +323,35 @@ class WeaponChannelTest {
 		when(miss.getType()).thenReturn(HitResult.Type.MISS);
 		when(level.clip(any())).thenReturn(miss);
 		when(target.getBoundingBox()).thenReturn(new AABB(-1, -1, -1, 1, 1, 1));
-		when(level.getEntitiesOfClass(eq(LivingEntity.class), any(), any())).thenReturn(List.of(target));
+		when(level.getEntitiesOfClass(eq(LivingEntity.class), any(), any())).thenAnswer(call -> {
+			Predicate<LivingEntity> filter = call.getArgument(2);
+			return filter.test(target) ? List.of(target) : List.of();
+		});
+	}
+
+	@Test void eachDreamAndBlossomSegmentRequeriesTargetsInTheSameStepAfterSwitchingStacks() {
+		prepareFlight();
+		var second = mock(LivingEntity.class);
+		when(second.isAlive()).thenReturn(true);
+		when(second.getUUID()).thenReturn(UUID.randomUUID());
+		when(second.getBoundingBox()).thenReturn(new AABB(-1, -1, 2, 1, 1, 3));
+		doReturn(List.of(target), List.of(second), List.of(second), List.of(target), List.of(second), List.of(second))
+				.when(level).getEntitiesOfClass(eq(LivingEntity.class), any(), any());
+		try (var combat = mockStatic(CombatResources.class)) {
+			for (var name : List.of("engulfing_dream", "cherry_blossoms")) {
+				stack = weapon(name);
+				var action = ((Weapons.Weapon) stack.getItem()).skill;
+				Skills.cast(owner, stack, action, 1.5F);
+				stack.set(EquipmentComponents.CHANNELS.get(), legacy("FIXED", "PHYSICS"));
+				stack = ItemStack.EMPTY;
+				tick();
+				combat.verify(() -> CombatResources.resolve(target, owner, Map.of(SPIRIT, 1.5F)));
+				combat.verify(() -> CombatResources.resolve(second, owner, Map.of(SPIRIT, 1.5F)), times(2));
+				combat.clearInvocations();
+				tick();
+				combat.verifyNoInteractions();
+			}
+		}
 	}
 
 	@Test void flightTakesTheFiringStackEvenWhenTheOtherHandHoldsAnotherWeapon() {
@@ -227,12 +359,58 @@ class WeaponChannelTest {
 		stack = weapon("solemn_lament_white");
 		var other = weapon("solemn_lament_black");
 		other.set(EquipmentComponents.CHANNELS.get(), legacy("SIMULTANEOUS", "PHYSICS", "THE_SOUL"));
-		try (var combat = mockStatic(CombatResources.class); var relations = mockStatic(CombatRelations.class)) {
-			relations.when(() -> CombatRelations.get(server)).thenReturn(mock(CombatRelations.class));
+		try (var combat = mockStatic(CombatResources.class)) {
 			Skills.cast(owner, other, Skills.BLACK, 7);
 			other.set(EquipmentComponents.CHANNELS.get(), legacy("FIXED", "EROSION"));
 			tick();
 			combat.verify(() -> CombatResources.resolve(target, owner, Map.of(PHYSICS, 7F, THE_SOUL, 7F)));
+		}
+	}
+
+	@Test void starsSnapshotThePhysicalHandAimAttributeAndWeaponAtLaunch() {
+		prepareFlight();
+		var access = mock(RegistryAccess.class);
+		Registry<DamageType> types = mock();
+		Holder.Reference<DamageType> type = mock();
+		var key = ResourceKey.create(Registries.DAMAGE_TYPE, Identifier.parse("lobecorp:weapon_star_physics"));
+		when(level.registryAccess()).thenReturn(access);
+		when(access.lookupOrThrow(Registries.DAMAGE_TYPE)).thenReturn(types);
+		when(types.getOrThrow(key)).thenReturn(type);
+		var damage = new AttributeInstance(Attributes.ATTACK_DAMAGE, ignored -> {});
+		when(owner.getAttribute(Attributes.ATTACK_DAMAGE)).thenReturn(damage);
+		when(target.getAttributeValue(CombatAttributes.PHYSICAL)).thenReturn(1D);
+		var channels = EquipmentComponents.CHANNELS.get();
+		var fixed = legacy("FIXED", "PHYSICS");
+		for (var arm : List.of(HumanoidArm.RIGHT, HumanoidArm.LEFT)) {
+			stack = weapon("in_the_name_of_love_and_hate");
+			stack.set(channels, fixed);
+			var fired = stack;
+			when(owner.getMainArm()).thenReturn(arm);
+			when(owner.getYRot()).thenReturn(90F);
+			when(owner.getXRot()).thenReturn(-30F);
+			damage.setBaseValue(11);
+			Skills.stars(owner, stack, false);
+			stack.set(channels, legacy("FIXED", "SPIRIT"));
+			stack = ItemStack.EMPTY;
+			when(owner.getYRot()).thenReturn(0F);
+			when(owner.getXRot()).thenReturn(0F);
+			damage.setBaseValue(1);
+			tick();
+			var path = ArgumentCaptor.forClass(ClipContext.class);
+			verify(level).clip(path.capture());
+			var from = path.getValue().getFrom();
+			assertEquals(0, from.distanceTo(new Vec3(0, 0, arm == HumanoidArm.LEFT ? 0.3 : -0.3)), 1e-6);
+			var direction = Vec3.directionFromRotation(-30, 90).normalize();
+			assertEquals(0, path.getValue().getTo().subtract(from).distanceTo(direction.scale(0.6)), 1e-6);
+			var source = ArgumentCaptor.forClass(DamageSource.class);
+			verify(target).hurtServer(eq(level), source.capture(), eq(11F));
+			assertSame(type, source.getValue().typeHolder());
+			assertTrue(source.getValue().is(DamageTypeTags.BYPASSES_COOLDOWN));
+			var snapshot = source.getValue().getWeaponItem();
+			assertNotSame(fired, snapshot);
+			assertSame(fired.getItem(), snapshot.getItem());
+			assertEquals(fixed, snapshot.get(channels));
+			clearInvocations(level, target);
 		}
 	}
 
@@ -242,12 +420,14 @@ class WeaponChannelTest {
 		var key = EquipmentComponents.CHANNELS.get();
 		stack.set(key, legacy("RANDOM", "EROSION", "SPIRIT"));
 		when(random.nextInt(2)).thenReturn(0, 1, 0);
-		try (var combat = mockStatic(CombatResources.class); var relations = mockStatic(CombatRelations.class)) {
-			relations.when(() -> CombatRelations.get(server)).thenReturn(mock(CombatRelations.class));
-			Skills.stars(owner, 6, 0, 0, true);
+		var damage = new AttributeInstance(Attributes.ATTACK_DAMAGE, ignored -> {});
+		damage.setBaseValue(6);
+		when(owner.getAttribute(Attributes.ATTACK_DAMAGE)).thenReturn(damage);
+		try (var combat = mockStatic(CombatResources.class)) {
+			Skills.stars(owner, stack, true);
 			verify(random, times(3)).nextInt(2);
 			stack.set(key, legacy("SIMULTANEOUS", "SPIRIT", "THE_SOUL", "EROSION"));
-			Skills.stars(owner, 6, 0, 0, false);
+			Skills.stars(owner, stack, false);
 			tick();
 			combat.verify(() -> CombatResources.resolve(target, owner, Map.of(EROSION, 6F)), times(2));
 			combat.verify(() -> CombatResources.resolve(target, owner, Map.of(SPIRIT, 6F)));

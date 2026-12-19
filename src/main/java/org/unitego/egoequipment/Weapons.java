@@ -37,6 +37,7 @@ import net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent;
 import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import net.neoforged.neoforge.registries.DeferredRegister;
 import org.unitego.seedoflight.api.combat.ResourceBreaks;
+import org.unitego.seedoflight.api.combat.CombatRelations;
 import org.unitego.seedoflight.api.combat.CombatShields;
 import org.unitego.seedoflight.api.combat.EquipmentDamageEvent;
 import org.unitego.seedoflight.api.combat.EquipmentComponents;
@@ -51,6 +52,7 @@ import static org.unitego.seedoflight.api.containment.WorkRisk.Channel.*;
 
 final class Weapons {
 	private static final DeferredRegister.Items ITEMS = DeferredRegister.createItems("lobecorp");
+	private static final Identifier REINFORCEMENT_MODIFIER = Identifier.parse("lobecorp:equipment.ego_reinforcement");
 
 	static void init(IEventBus bus) {
 		Skills.init(bus);
@@ -227,10 +229,34 @@ final class Weapons {
 			}
 			return;
 		}
+		var pattern = weapon.pattern();
+		var relations = CombatRelations.get(owner.level().getServer());
+		if (!Combo.validTarget(owner, event.getEntity(), relations, pattern.indiscriminate(owner.getHealth() / owner.getMaxHealth()))) {
+			event.setCanceled(true);
+			return;
+		}
 		var base = EquipmentDamageEvent.apply(owner, stack, event.getAmount());
-		var plan = weapon.pattern().roll(owner, stack, base);
-		CombatShields.setResolved(event, plan.resolve(event.getEntity(), owner));
-		EquipmentEffects.contact(owner, event.getEntity(), stack, weapon.pattern(), plan);
+		var plan = pattern.roll(owner, stack, base);
+		EquipmentEffects.firstHit(event, owner, stack, pattern, plan);
+	}
+
+	static float attackDamage(ServerPlayer player, ItemStack source) {
+		var weapon = (Weapon) source.getItem();
+		var attack = player.getAttribute(Attributes.ATTACK_DAMAGE);
+		float base = attack == null ? weapon.damage : (float) attack.getValue();
+		if (attack == null || !attack.hasModifier(REINFORCEMENT_MODIFIER)) base += reinforcement(source);
+		return EquipmentDamageEvent.apply(player, source, base);
+	}
+
+	private static int reinforcement(ItemStack source) {
+		var rank = source.get(EquipmentComponents.REINFORCEMENT.get());
+		if (rank != null) return rank;
+		// 旧栈可能只保存了攻击修饰器。
+		var modifiers = source.getOrDefault(DataComponents.ATTRIBUTE_MODIFIERS, ItemAttributeModifiers.EMPTY);
+		for (var entry : modifiers.modifiers()) {
+			if (entry.matches(Attributes.ATTACK_DAMAGE, REINFORCEMENT_MODIFIER)) return (int) entry.modifier().amount();
+		}
+		return 0;
 	}
 
 	private static void weapon(String name, String danger, double damage, double speed, double reach,

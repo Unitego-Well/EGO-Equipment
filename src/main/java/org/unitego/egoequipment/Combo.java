@@ -236,7 +236,10 @@ final class Combo {
 			var stack = player.getMainHandItem();
 			if (!(stack.getItem() instanceof Weapons.EgoWeapon weapon)) return;
 			if (handles(stack) || !weapon.allowed(player, stack)) event.setCanceled(true);
-			else if (weapon instanceof Weapons.Weapon melee && melee.nativeMelee && player instanceof ServerPlayer actor) swing(actor);
+			else if (!event.isCanceled() && weapon instanceof Weapons.Weapon melee && melee.nativeMelee && player instanceof ServerPlayer actor) {
+				if (melee.pattern == AttackPattern.GOLD && canAct(actor)) EquipmentEffects.goldRush(actor);
+				swing(actor);
+			}
 		});
 		NeoForge.EVENT_BUS.addListener((PlayerInteractEvent.LeftClickBlock event) -> {
 			var player = event.getEntity();
@@ -602,7 +605,7 @@ final class Combo {
 		if (!fired && (motion == Motion.STAFF || motion == Motion.RETURN || motion == Motion.SPECIAL)
 				&& elapsed >= (motion == Motion.SPECIAL ? 121 / 2.4 : 8)) {
 			fired = true;
-			Skills.stars(player, amount, yaw, pitch, motion == Motion.SPECIAL);
+			Skills.stars(player, source, motion == Motion.SPECIAL);
 		}
 		if (motion != Motion.PUSH && elapsed >= motion.begin && elapsed - rate < motion.end) contact(player, now);
 		// Accept replacements only after processing the final sweep of the current strike.
@@ -722,9 +725,13 @@ final class Combo {
 	}
 
 	static boolean validTarget(ServerPlayer player, LivingEntity target, CombatRelations relations) {
-		return target != player && target.isAlive() && !target.isSpectator() && !player.isAlliedTo(target)
-				&& !relations.allied(player.getUUID(), target.getUUID())
-				&& (!(target instanceof ServerPlayer other) || player.canHarmPlayer(other));
+		return validTarget(player, target, relations, false);
+	}
+
+	static boolean validTarget(ServerPlayer player, LivingEntity target, CombatRelations relations, boolean friendlyFire) {
+		return target != player && target.isAlive() && !target.isSpectator()
+				&& (!(target instanceof ServerPlayer other) || player.canHarmPlayer(other))
+				&& (friendlyFire || !player.isAlliedTo(target) && !relations.allied(player.getUUID(), target.getUUID()));
 	}
 
 	private void contact(ServerPlayer player, long now) {

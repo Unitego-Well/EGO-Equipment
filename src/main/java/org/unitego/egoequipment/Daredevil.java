@@ -1,6 +1,5 @@
 package org.unitego.egoequipment;
 
-import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.ByteBufCodecs;
@@ -15,14 +14,12 @@ import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.component.ItemAttributeModifiers;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.network.PacketDistributor;
 import org.unitego.seedoflight.api.combat.CombatRelations;
 import org.unitego.seedoflight.api.combat.CombatResources;
 import org.unitego.seedoflight.api.combat.CombatShields;
 import org.unitego.seedoflight.api.combat.EquipmentComponents;
-import org.unitego.seedoflight.api.combat.EquipmentDamageEvent;
 import org.unitego.seedoflight.api.combat.ResourceDamageEvent.Resource;
 import org.unitego.seedoflight.api.containment.WorkRisk.Channel;
 
@@ -39,7 +36,6 @@ enum Daredevil {
 
 	static final Identifier PRIMARY = Identifier.parse("lobecorp:equipment/life_for_a_daredevil");
 	static final Identifier SECONDARY = Identifier.parse("lobecorp:equipment/life_for_a_daredevil_special");
-	private static final Identifier REINFORCEMENT_MODIFIER = Identifier.parse("lobecorp:equipment.ego_reinforcement");
 	static final ResourceKey<DamageType> SOUL_COMPENSATION = ResourceKey.create(Registries.DAMAGE_TYPE,
 			Identifier.parse("lobecorp:soul_compensation"));
 	static final int HOLD_TIMEOUT = 40;
@@ -123,23 +119,9 @@ enum Daredevil {
 				new Approach(player.getInventory().getSelectedSlot(), direction.scale(travel)));
 	}
 
-	private static int reinforcement(ItemStack source) {
-		var rank = source.get(EquipmentComponents.REINFORCEMENT.get());
-		if (rank != null) return rank;
-		// 旧栈可能只保存了攻击修饰器。
-		var modifiers = source.getOrDefault(DataComponents.ATTRIBUTE_MODIFIERS, ItemAttributeModifiers.EMPTY);
-		for (var entry : modifiers.modifiers()) {
-			if (entry.matches(Attributes.ATTACK_DAMAGE, REINFORCEMENT_MODIFIER)) return (int) entry.modifier().amount();
-		}
-		return 0;
-	}
-
 	static boolean hit(ServerPlayer player, ItemStack source, LivingEntity target) {
 		var weapon = (Weapons.Weapon) source.getItem();
-		var attack = player.getAttribute(Attributes.ATTACK_DAMAGE);
-		float base = attack == null ? weapon.damage : (float) attack.getValue();
-		if (attack == null || !attack.hasModifier(REINFORCEMENT_MODIFIER)) base += reinforcement(source);
-		float amount = EquipmentDamageEvent.apply(player, source, base);
+		float amount = Weapons.attackDamage(player, source);
 		if (amount <= 0) return false;
 		var plan = weapon.pattern.roll(player, source, amount);
 		float soul = CombatResources.balance(target, Resource.SOUL);

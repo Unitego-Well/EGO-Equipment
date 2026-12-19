@@ -75,6 +75,10 @@ enum AttackPattern {
 		return roll(owner, owner.getMainHandItem(), base);
 	}
 
+	boolean indiscriminate(float ratio) {
+		return this == CRIMSON && ratio < 0.5F || this == COBALT && ratio <= 0.5F;
+	}
+
 	Plan roll(LivingEntity owner, ItemStack stack, float base) {
 		float ratio = switch (this) {
 			case STAR -> CombatResources.fraction(owner, Resource.SPIRIT);
@@ -114,8 +118,7 @@ enum AttackPattern {
 					? new Plan(List.of(Channel.EROSION), 5.5F, List.of(5.5F, 10F)) : new Plan(channels, base, List.of());
 			case SMILE -> random.nextFloat() < 0.3F
 					? new Plan(channels, 35 + random.nextFloat() * 10, Collections.nCopies(5, 4F)) : new Plan(channels, base, List.of());
-			case CRIMSON -> new Plan(channels, ratio < 0.5F ? base * 1.5F : base, List.of());
-			case COBALT -> new Plan(channels, ratio <= 0.5F ? base * 1.5F : base, List.of());
+			case CRIMSON, COBALT -> new Plan(channels, indiscriminate(ratio) ? base * 1.5F : base, List.of());
 			default -> new Plan(channels, base, Collections.nCopies(count - 1, base));
 		};
 	}

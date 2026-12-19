@@ -46,7 +46,7 @@ record WeaponMotion(long stack, long started, double speed, Optional<Combo.Motio
 				|| weapon.skill != skill()
 				|| left != (player.getMainArm() == HumanoidArm.LEFT) || GeoItem.getId(held) != stack) return null;
 		double age = player.level().getGameTime() - started + partial;
-		long duration = charging ? Combo.PRESS_TIMEOUT : action.isEmpty() ? 20 : action.get().duration(speed);
+		long duration = charging ? Combo.PRESS_TIMEOUT : action.isEmpty() ? Combo.GUARD_TICKS : action.get().duration(speed);
 		if (age < 0 || age >= duration) return null;
 		var clips = WeaponClips.CLIENT.current();
 		if (action.orElse(null) == Combo.Motion.STAFF) {

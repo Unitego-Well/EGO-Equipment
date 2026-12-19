@@ -1,6 +1,13 @@
 package org.unitego.egoequipment;
 
 import com.geckolib.animatable.GeoItem;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.multiplayer.MultiPlayerGameMode;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.Holder;
 import net.minecraft.core.component.DataComponentMap;
 import net.minecraft.core.component.DataComponents;
@@ -14,6 +21,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.server.players.PlayerList;
+import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.damagesource.DamageSource;
@@ -29,19 +37,26 @@ import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.player.Input;
 import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
 import net.minecraft.world.item.ItemCooldowns;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.item.component.ItemAttributeModifiers;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.attachment.AttachmentHolder;
 import net.neoforged.neoforge.attachment.AttachmentType;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.InputEvent;
+import net.neoforged.neoforge.client.network.ClientPacketDistributor;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.common.damagesource.DamageContainer;
 import net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent;
 import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.event.tick.LevelTickEvent;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
@@ -348,10 +363,117 @@ class MeleeControlTest {
 		}
 	}
 
-	@Test void guardReleaseAndPushUseTheSameModifierWithoutStoppingTheNewMotion() {
+	@Test void guardAndStaffTakeBothInputsBeforeChestOrStoneInteraction() {
+		var game = mock(Minecraft.class);
+		game.level = mock(ClientLevel.class);
+		var local = mock(LocalPlayer.class);
+		var mapping = mock(KeyMapping.class);
+		when(local.getMainHandItem()).thenAnswer(call -> stack);
+		when(local.getInventory()).thenReturn(inventory);
+		game.hitResult = new BlockHitResult(Vec3.ZERO, Direction.UP, BlockPos.ZERO, false);
+		try (var client = mockStatic(Minecraft.class); var packets = mockStatic(ClientPacketDistributor.class)) {
+			client.when(Minecraft::getInstance).thenReturn(game);
+			for (var name : List.of("mimicry", "in_the_name_of_love_and_hate")) {
+				for (var block : List.of(Blocks.CHEST, Blocks.STONE)) {
+					equip(name);
+					game.player = local;
+					game.gameMode = mock(MultiPlayerGameMode.class);
+					when(game.level.getBlockState(BlockPos.ZERO)).thenReturn(block.defaultBlockState());
+					try {
+						var attack = new InputEvent.InteractionKeyMappingTriggered(0, mapping, InteractionHand.MAIN_HAND);
+						EquipmentRenderers.attack(attack);
+						assertTrue(attack.isCanceled());
+						assertFalse(attack.shouldSwingHand());
+						verify(game.gameMode).stopDestroyBlock();
+						packets.verify(() -> ClientPacketDistributor.sendToServer(new Combo.Edge(0, true)));
+						packets.clearInvocations();
+						var use = new InputEvent.InteractionKeyMappingTriggered(1, mapping, InteractionHand.MAIN_HAND);
+						EquipmentRenderers.attack(use);
+						assertTrue(use.isCanceled());
+						assertFalse(use.shouldSwingHand());
+						verify(game.gameMode).useItem(local, InteractionHand.MAIN_HAND);
+						verifyNoMoreInteractions(game.gameMode);
+					} finally {
+						game.player = null;
+						EquipmentRenderers.release(new ClientTickEvent.Post());
+					}
+				}
+			}
+		}
+	}
+
+	@Test void comboWeaponsConsumeBlockAttacksButAllowAbortingMining() {
+		for (var name : List.of("mimicry", "in_the_name_of_love_and_hate", "life_for_a_daredevil")) {
+			equip(name);
+			assertTrue(Combo.handlesUse(stack));
+			assertTrue(NeoForge.EVENT_BUS.post(new PlayerInteractEvent.LeftClickBlock(player, BlockPos.ZERO,
+					Direction.UP, PlayerInteractEvent.LeftClickBlock.Action.START)).isCanceled());
+			assertFalse(NeoForge.EVENT_BUS.post(new PlayerInteractEvent.LeftClickBlock(player, BlockPos.ZERO,
+					Direction.UP, PlayerInteractEvent.LeftClickBlock.Action.ABORT)).isCanceled());
+		}
+		equip("penitence");
+		assertFalse(Combo.handlesUse(stack));
+		assertFalse(NeoForge.EVENT_BUS.post(new PlayerInteractEvent.LeftClickBlock(player, BlockPos.ZERO,
+				Direction.UP, PlayerInteractEvent.LeftClickBlock.Action.START)).isCanceled());
+	}
+
+	@Test void everyGuardTickHalvesFrontalDamageAndAllowsCounterWithoutRefundingDefense() {
 		var weapon = equip("mimicry");
+		var group = Identifier.parse("lobecorp:item/mimicry_weapon/skill/lobecorp/equipment/mimicry_weapon/guard");
+		var source = mock(DamageSource.class);
+		when(source.getSourcePosition()).thenReturn(new Vec3(0, 1, 2));
+		when(player.getAttributeValue(CombatAttributes.DAMAGE_TAKEN)).thenReturn(1D);
 		when(player.isUsingItem()).thenReturn(true);
 		when(player.getUseItem()).thenReturn(stack);
+		try (var geo = mockStatic(GeoItem.class)) {
+			for (int age : List.of(0, 9, 10, 19, 20)) {
+				EntitySkillCooldownClock.set(player, group, 0);
+				assertSame(InteractionResult.SUCCESS, weapon.use(level, player, InteractionHand.MAIN_HAND));
+				now += age;
+				assertEquals(age < 20 ? 4F : 8F, melee(player, source, 8));
+				assertEquals(60, EntitySkillCooldownClock.remaining(player, group));
+				edge(now, true);
+				if (age < 20) assertEquals(Combo.Motion.COUNTER, visual().action().orElseThrow());
+				else {
+					tick(now);
+					cleared();
+				}
+				NeoForge.EVENT_BUS.post(new EntityLeaveLevelEvent(player, level));
+			}
+			verify(cooldowns, never()).removeCooldown(any());
+		}
+	}
+
+	@Test void piercingArrowsShieldBypassAndRearHitsCannotArmTheCounter() {
+		var weapon = equip("mimicry");
+		var source = mock(DamageSource.class);
+		var arrow = mock(AbstractArrow.class);
+		when(arrow.getPierceLevel()).thenReturn((byte) 1);
+		when(source.getDirectEntity()).thenReturn(arrow);
+		when(source.getSourcePosition()).thenReturn(new Vec3(0, 0, 2));
+		when(player.getAttributeValue(CombatAttributes.DAMAGE_TAKEN)).thenReturn(1D);
+		when(player.isUsingItem()).thenReturn(true);
+		when(player.getUseItem()).thenReturn(stack);
+		try (var geo = mockStatic(GeoItem.class); var packets = mockStatic(PacketDistributor.class);
+		     var relations = mockStatic(CombatRelations.class)) {
+			assertSame(InteractionResult.SUCCESS, weapon.use(level, player, InteractionHand.MAIN_HAND));
+			assertEquals(8F, melee(player, source, 8));
+			when(arrow.getPierceLevel()).thenReturn((byte) 0);
+			when(source.is(DamageTypeTags.BYPASSES_SHIELD)).thenReturn(true);
+			assertEquals(8F, melee(player, source, 8));
+			when(source.is(DamageTypeTags.BYPASSES_SHIELD)).thenReturn(false);
+			when(source.getSourcePosition()).thenReturn(new Vec3(0, 0, -1));
+			assertEquals(8F, melee(player, source, 8));
+			edge(111, true);
+			assertEquals(Combo.Motion.PUSH, visual().action().orElseThrow());
+		}
+	}
+
+	@Test void guardReleaseAndPushUseTheSameModifierWithoutStoppingTheNewMotion() {
+		var weapon = equip("mimicry");
+		var group = ComboSkills.cooldownKey(stack, ComboSkills.MIMICRY.secondary);
+		when(player.isUsingItem()).thenReturn(true);
+		when(player.getUseItem()).thenAnswer(call -> stack);
 		doAnswer(call -> {
 			weapon.onStopUsing(stack, player, 12);
 			return null;
@@ -361,10 +483,14 @@ class MeleeControlTest {
 			edge(100, true);
 			assertSame(InteractionResult.SUCCESS, weapon.use(level, player, InteractionHand.MAIN_HAND));
 			assertTrue(visual().action().isEmpty());
-			verify(cooldowns).addCooldown(stack, 60);
+			assertEquals(60, EntitySkillCooldownClock.remaining(player, group));
+			verify(cooldowns, never()).addCooldown(eq(stack), anyInt());
 			halfSpeed();
 			player.stopUsingItem();
 			cleared();
+			equip("mimicry");
+			assertSame(InteractionResult.FAIL, weapon.use(level, player, InteractionHand.MAIN_HAND));
+			EntitySkillCooldownClock.set(player, group, 0);
 			assertSame(InteractionResult.SUCCESS, weapon.use(level, player, InteractionHand.MAIN_HAND));
 			edge(108, true);
 			assertEquals(Combo.Motion.PUSH, visual().action().orElseThrow());
@@ -495,11 +621,113 @@ class MeleeControlTest {
 		}
 	}
 
+	@Test void sharedGroupSurvivesReplacementAndBlocksThePrimaryUntilItExpires() {
+		var weapon = equip("mimicry");
+		var group = Identifier.parse("example:shared");
+		var skills = ComboSkills.MIMICRY.defaults.copyTag();
+		var entries = skills.getListOrEmpty("innate");
+		entries.getCompoundOrEmpty(0).putString("cooldown_group", group.toString());
+		entries.getCompoundOrEmpty(1).putString("cooldown_group", group.toString());
+		stack.set(EquipmentComponents.SKILLS.get(), CustomData.of(skills));
+		when(player.isUsingItem()).thenReturn(true);
+		when(player.getUseItem()).thenAnswer(call -> stack);
+		try (var geo = mockStatic(GeoItem.class)) {
+			assertSame(InteractionResult.SUCCESS, weapon.use(level, player, InteractionHand.MAIN_HAND));
+			edge(101, true);
+			assertTrue(visual().action().isEmpty());
+			assertEquals(60, EntitySkillCooldownClock.remaining(player, group));
+			equip("mimicry");
+			entries.getCompoundOrEmpty(1).putInt("revision", 7);
+			stack.set(EquipmentComponents.SKILLS.get(), CustomData.of(skills));
+			assertSame(InteractionResult.FAIL, weapon.use(level, player, InteractionHand.MAIN_HAND));
+			edge(102, true);
+			cleared();
+			EntitySkillCooldownClock.set(player, group, 0);
+			edge(103, true);
+			assertTrue(visual().charging());
+			stack.set(EquipmentComponents.SKILLS.get(), ComboSkills.MIMICRY.defaults);
+			tick(104);
+			cleared();
+		}
+	}
+
+	@Test void staffUsesTheActualRegularTriggerAndScalesItsConfiguredCooldownOnce() {
+		var weapon = equip("in_the_name_of_love_and_hate");
+		var skills = ComboSkills.STAFF.defaults.copyTag();
+		var alternate = skills.getListOrEmpty("innate").getCompoundOrEmpty(1).copy();
+		alternate.putString("id", "example:alternate");
+		alternate.putString("cooldown_group", "example:alternate_group");
+		var parameters = new CompoundTag();
+		parameters.putInt("windup", 0);
+		parameters.putInt("duration", -1);
+		parameters.putInt("recovery", 0);
+		parameters.putInt("cooldown", 31);
+		alternate.put("parameters", parameters);
+		var trigger = new CompoundTag();
+		trigger.putString("operation", "ATTACK");
+		trigger.putString("gesture", "PRESS");
+		var timing = new CompoundTag();
+		timing.putBoolean("immediate", true);
+		timing.putInt("long_press", 0);
+		timing.putInt("repeat", 0);
+		timing.putInt("buffer", 5);
+		trigger.put("timing", timing);
+		trigger.putInt("first_tick", 0);
+		trigger.putInt("last_tick", Integer.MAX_VALUE);
+		trigger.putFloat("minimum_pitch", -90);
+		trigger.putFloat("maximum_pitch", 90);
+		trigger.putBoolean("sneaking", true);
+		alternate.getListOrEmpty("triggers").add(trigger);
+		skills.getListOrEmpty("regular").add(alternate);
+		stack.set(EquipmentComponents.SKILLS.get(), CustomData.of(skills));
+		var group = Identifier.parse("example:alternate_group");
+		var multiplier = new AttributeInstance(CombatAttributes.SKILL_COOLDOWN_MULTIPLIER, ignored -> {});
+		multiplier.setBaseValue(0.5);
+		when(player.getAttribute(CombatAttributes.SKILL_COOLDOWN_MULTIPLIER)).thenReturn(multiplier);
+		try (var geo = mockStatic(GeoItem.class)) {
+			click(100);
+			assertEquals(Combo.Motion.STAFF, visual().action().orElseThrow());
+			assertSame(InteractionResult.FAIL, weapon.use(level, player, InteractionHand.MAIN_HAND));
+			assertFalse(data.hasData(CombatAttachments.SKILL_COOLDOWNS));
+			NeoForge.EVENT_BUS.post(new EntityLeaveLevelEvent(player, level));
+			when(player.isShiftKeyDown()).thenReturn(true);
+			click(101);
+			assertEquals(Combo.Motion.SPECIAL, visual().action().orElseThrow());
+			assertEquals(16, EntitySkillCooldownClock.remaining(player, group));
+			assertEquals(0, EntitySkillCooldownClock.remaining(player, ComboSkills.cooldownKey(stack, ComboSkills.STAFF.secondary)));
+		}
+	}
+
+	@Test void skillVetoFailedUseAndComponentChangesLeaveTheCooldownUntouched() {
+		var weapon = equip("mimicry");
+		assertSame(InteractionResult.FAIL, weapon.use(level, player, InteractionHand.MAIN_HAND));
+		cleared();
+		var staff = equip("in_the_name_of_love_and_hate");
+		Consumer<WeaponSkillEvent.Cast> veto = event -> {
+			if (event.use().player() != player) return;
+			if (event.use().skill().equals(ComboSkills.STAFF.secondary)) event.setCanceled(true);
+			else stack.set(EquipmentComponents.SKILLS.get(), CustomData.of(new CompoundTag()));
+		};
+		NeoForge.EVENT_BUS.addListener(veto);
+		try {
+			assertSame(InteractionResult.FAIL, staff.use(level, player, InteractionHand.MAIN_HAND));
+			click(101);
+			assertSame(InteractionResult.FAIL, staff.use(level, player, InteractionHand.MAIN_HAND));
+			assertFalse(data.hasData(CombatAttachments.SKILL_COOLDOWNS));
+			verify(cooldowns, never()).addCooldown(eq(stack), anyInt());
+			cleared();
+		} finally {
+			NeoForge.EVENT_BUS.unregister(veto);
+		}
+	}
+
 	@Test void specialFiresAtFrame121AndMovementEndsRecoveryAtFrame159() {
 		var weapon = equip("in_the_name_of_love_and_hate");
 		try (var geo = mockStatic(GeoItem.class); var skills = mockStatic(Skills.class)) {
 			assertSame(InteractionResult.SUCCESS, weapon.use(level, player, InteractionHand.MAIN_HAND));
-			verify(cooldowns).addCooldown(stack, 200);
+			assertEquals(200, EntitySkillCooldownClock.remaining(player, ComboSkills.cooldownKey(stack, ComboSkills.STAFF.secondary)));
+			verify(cooldowns, never()).addCooldown(eq(stack), anyInt());
+			assertFalse(weapon.releaseUsing(stack, level, player, 0));
 			when(player.getLastClientMoveIntent()).thenReturn(new Vec3(1, 0, 0));
 			tick(150);
 			skills.verifyNoInteractions();
@@ -711,7 +939,7 @@ class MeleeControlTest {
 			assertSame(InteractionResult.CONSUME, weapon.use(level, player, InteractionHand.MAIN_HAND));
 			NeoForge.EVENT_BUS.post(new EntityLeaveLevelEvent(player, level));
 			cleared();
-			assertEquals(40, EntitySkillCooldownClock.remaining(player, Daredevil.SPECIAL.cooldown(stack)));
+			assertEquals(40, EntitySkillCooldownClock.remaining(player, ComboSkills.cooldownKey(stack, Daredevil.SECONDARY)));
 			assertSame(InteractionResult.FAIL, weapon.use(level, player, InteractionHand.MAIN_HAND));
 			cleared();
 			click(103);

@@ -1,7 +1,6 @@
 package org.unitego.egoequipment;
 
 import net.minecraft.core.component.DataComponents;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.ByteBufCodecs;
@@ -60,30 +59,6 @@ enum Daredevil {
 		this.clip = clip;
 		this.stage = stage;
 		this.windows = List.of(windows);
-	}
-
-	Identifier skill() { return this == SPECIAL ? SECONDARY : PRIMARY; }
-
-	// ConfiguredSkill 将同一武器的相同技能映射到同一冷却，换栈也不能重置。
-	Identifier cooldown(ItemStack stack) {
-		var skill = skill();
-		var scope = BuiltInRegistries.ITEM.getKey(stack.getItem());
-		var fallback = Identifier.fromNamespaceAndPath(scope.getNamespace(),
-				"item/" + scope.getPath() + "/skill/" + skill.getNamespace() + "/" + skill.getPath());
-		var entries = stack.get(EquipmentComponents.SKILLS.get());
-		if (entries == null) return fallback;
-		var tag = entries.copyTag();
-		var slot = this == SPECIAL ? "lobecorp:secondary" : "lobecorp:primary";
-		for (var group : List.of("innate", "regular")) {
-			var list = tag.getListOrEmpty(group);
-			for (int index = 0; index < list.size(); index++) {
-				var entry = list.getCompoundOrEmpty(index);
-				if (!slot.equals(entry.getStringOr("id", ""))) continue;
-				if (!skill.toString().equals(entry.getStringOr("logic", ""))) return null;
-				return entry.contains("cooldown_group") ? Identifier.tryParse(entry.getStringOr("cooldown_group", "")) : fallback;
-			}
-		}
-		return null;
 	}
 
 	int fade(double speed) { return (int) Math.ceil((this == OPENING ? 1 : 3) / speed); }

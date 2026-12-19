@@ -52,6 +52,7 @@ public final class EquipmentRenderers {
 	private static final Identifier HEAVY_SLASH = Identifier.parse("ego_equipment:heavy_slash");
 	private static final int WALL_BLUE = 0xFF299DFF;
 	private static ItemStack held;
+	private static ItemStack guardPress;
 	private static int slot;
 	private static int pressedAt;
 	private static FirstPersonHands hands;
@@ -146,20 +147,22 @@ public final class EquipmentRenderers {
 		if (event.isCanceled() || ModList.get().isLoaded("lobecorp")) return;
 		var game = Minecraft.getInstance();
 		if (game.player == null || game.player.isSpectator() || !Combo.handles(game.player.getMainHandItem())) return;
-		boolean blade = Combo.daredevil(game.player.getMainHandItem());
-		if (blade && event.isUseItem() && event.getHand() == InteractionHand.MAIN_HAND && game.gameMode != null) {
+		var stack = game.player.getMainHandItem();
+		boolean use = Combo.handlesUse(stack);
+		if (use && event.isUseItem() && event.getHand() == InteractionHand.MAIN_HAND && game.gameMode != null) {
 			// 与原主手操作一致，在方块或实体交互之前发出普通物品使用包。
 			event.setCanceled(true);
 			event.setSwingHand(false);
+			if (stack.getItem() instanceof Weapons.Weapon weapon && weapon.skill == Skills.GUARD) {
+				if (guardPress == stack) return;
+				guardPress = stack;
+			}
 			game.gameMode.useItem(game.player, InteractionHand.MAIN_HAND);
 			return;
 		}
 		if (!event.isAttack() || game.hitResult == null) return;
-		if (blade) event.setSwingHand(false);
-		if (game.hitResult.getType() == HitResult.Type.BLOCK) {
-			if (!blade && !ParadiseSpike.handles(game.player.getMainHandItem())) return;
-			if (game.gameMode != null) game.gameMode.stopDestroyBlock();
-		}
+		if (use) event.setSwingHand(false);
+		if (game.hitResult.getType() == HitResult.Type.BLOCK && game.gameMode != null) game.gameMode.stopDestroyBlock();
 		event.setCanceled(true);
 		press(game.player);
 	}
@@ -174,6 +177,8 @@ public final class EquipmentRenderers {
 
 	@SubscribeEvent public static void release(ClientTickEvent.Post event) {
 		var game = Minecraft.getInstance();
+		if (game.player == null || game.player.getMainHandItem() != guardPress || !game.options.keyUse.isDown()
+				|| game.screen != null || game.level == null) guardPress = null;
 		if (game.level != null && game.player != null && !game.isPaused() && !ModList.get().isLoaded("lobecorp")) {
 			// Vanilla consumes attack clicks without starting an attack while using an item.
 			var player = game.player;

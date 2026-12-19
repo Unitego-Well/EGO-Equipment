@@ -9,7 +9,6 @@ import net.minecraft.core.Holder;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.damagesource.DamageTypes;
@@ -207,11 +206,7 @@ final class Weapons {
 	private static void applyModifiers(LivingIncomingDamageEvent event) {
 		var source = event.getSource();
 		if (source.getEntity() instanceof LivingEntity actor && actor != event.getEntity() && ResourceBreaks.preventsCombat(actor)) return;
-		if (event.getEntity() instanceof ServerPlayer defender && defender.getUseItem().getItem() instanceof Weapon guard
-				&& guard.skill == Skills.GUARD && defender.getTicksUsingItem() < 20 && !source.is(DamageTypeTags.BYPASSES_SHIELD)
-				&& source.getSourcePosition() != null && defender.getLookAngle().dot(source.getSourcePosition().subtract(defender.position())) > 0) {
-			if (event.getAmount() > 0) Combo.block(defender, event);
-		}
+		if (event.getEntity() instanceof ServerPlayer defender) Combo.block(defender, event);
 		if (event.isCanceled() || CombatShields.resolved(event)) return;
 		if (source.getDirectEntity() instanceof FireworkRocketEntity rocket && source.is(DamageTypes.FIREWORKS)) {
 			EgoCrossbowItem.applyFireworkDamage(rocket, event);
@@ -278,6 +273,8 @@ final class Weapons {
 	                                   Skills.Action skill, AttackPattern pattern, WeaponTool tool, VirtueRequirements requirements) {
 		register(name, danger, damage, speed, reach, pattern, properties -> {
 			if (tool != null) tool.configure(properties);
+			var combo = ComboSkills.of(skill);
+			if (combo != null) properties.component(EquipmentComponents.SKILLS.get(), combo.defaults);
 			if (skill == Skills.GUARD) {
 				// The guard already shares the melee speed modifier with attacks.
 				var defaults = UseEffects.DEFAULT;
@@ -377,19 +374,13 @@ final class Weapons {
 			var stack = player.getItemInHand(hand);
 			if (!player.isAlive() || !allowed(player, stack) || player.isSpectator() || ResourceBreaks.preventsCombat(player)
 					|| player.getCooldowns().isOnCooldown(stack)) return InteractionResult.FAIL;
-			if (skill == Skills.DAREDEVIL) {
-				if (stack.getItem() != this || player instanceof ServerPlayer actor && !Combo.daredevilSpecial(actor)) return InteractionResult.FAIL;
-				return InteractionResult.CONSUME;
+			if (ComboSkills.of(skill) != null) {
+				if (stack.getItem() != this || player.getMainHandItem() != stack) return InteractionResult.FAIL;
+				// 技能冷却由服务端持有。防御获准后由原版使用标志同步给本地玩家。
+				if (player instanceof ServerPlayer actor && !Combo.use(actor)) return InteractionResult.FAIL;
+				return skill == Skills.DAREDEVIL ? InteractionResult.CONSUME : InteractionResult.SUCCESS;
 			}
-			if (skill == Skills.LOVE) {
-				if (player instanceof ServerPlayer actor && !Combo.special(actor)) return InteractionResult.FAIL;
-			} else if (skill.windup() > 0) {
-				player.startUsingItem(hand);
-				if (skill == Skills.GUARD && player instanceof ServerPlayer actor) {
-					if (!actor.isUsingItem() || actor.getUseItem() != stack) return InteractionResult.FAIL;
-					Combo.guard(actor);
-				}
-			}
+			if (skill.windup() > 0) player.startUsingItem(hand);
 			else if (player instanceof ServerPlayer actor) cast(actor, stack);
 			return InteractionResult.SUCCESS;
 		}
@@ -401,12 +392,12 @@ final class Weapons {
 		@Override public boolean onDroppedByPlayer(ItemStack stack, Player player) {
 			return skill != Skills.DAREDEVIL || !Combo.locksWeapon(player, stack);
 		}
-		@Override public int getUseDuration(ItemStack stack, LivingEntity entity) { return skill == Skills.GUARD ? 20 : 72000; }
+		@Override public int getUseDuration(ItemStack stack, LivingEntity entity) { return skill == Skills.GUARD ? Combo.GUARD_TICKS : 72000; }
 		@Override public void onStopUsing(ItemStack stack, LivingEntity entity, int remaining) {
 			if (skill == Skills.GUARD && entity instanceof ServerPlayer player) Combo.stopGuard(player, stack);
 		}
 		@Override public boolean releaseUsing(ItemStack stack, Level level, LivingEntity entity, int remaining) {
-			if (skill == null || skill == Skills.GUARD || skill == Skills.DAREDEVIL || skill == Skills.SPIKE || !(entity instanceof ServerPlayer actor) || !actor.isAlive()
+			if (skill == null || ComboSkills.of(skill) != null || skill == Skills.SPIKE || !(entity instanceof ServerPlayer actor) || !actor.isAlive()
 					|| !allowed(actor, stack) || actor.isSpectator() || ResourceBreaks.preventsCombat(actor) || actor.getCooldowns().isOnCooldown(stack) || actor.getItemInHand(actor.getUsedItemHand()) != stack
 					|| getUseDuration(stack, entity) - remaining < skill.windup()) return false;
 			cast(actor, stack);

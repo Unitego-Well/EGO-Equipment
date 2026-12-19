@@ -15,6 +15,7 @@ import net.neoforged.bus.api.IEventBus;
 import org.joml.Quaternionf;
 import org.unitego.seedoflight.api.combat.CombatRelations;
 import org.unitego.seedoflight.api.combat.CombatResources;
+import org.unitego.seedoflight.api.combat.CombatShields;
 import org.unitego.seedoflight.api.containment.WorkRisk.Channel;
 import org.unitego.seedoflight.api.transform.LcTransform;
 import org.unitego.seedoflight.api.virtual.VirtualSpace;
@@ -143,7 +144,7 @@ final class Skills {
 				}
 				float amount = CombatResources.resolve(target, damage);
 				if (source.getItem() instanceof Weapons.Weapon weapon) EquipmentEffects.contact(actor, target, source, weapon.pattern, plan);
-				if (amount > 0) target.hurtServer(level, actor.damageSources().indirectMagic(actor, actor), amount);
+				if (amount > 0) CombatShields.hurtResolved(level, target, actor.damageSources().indirectMagic(actor, actor), amount);
 				if (action == SPIKE) level.sendParticles(ParticleTypes.END_ROD, target.getX(), target.getY(), target.getZ(), 18, 0.2, 1, 0.2, 0.1);
 				if (!action.pierce) return false;
 			}

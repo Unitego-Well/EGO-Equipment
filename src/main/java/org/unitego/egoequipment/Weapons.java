@@ -27,6 +27,7 @@ import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent;
 import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import net.neoforged.neoforge.registries.DeferredRegister;
+import org.unitego.seedoflight.api.combat.CombatShields;
 import org.unitego.seedoflight.api.combat.EquipmentDamageEvent;
 import org.unitego.seedoflight.api.combat.EquipmentComponents;
 
@@ -131,7 +132,7 @@ final class Weapons {
 		if (stack.getItem() instanceof Weapon weapon && !Combo.handles(stack)) {
 			var base = EquipmentDamageEvent.apply(owner, stack, event.getAmount());
 			var plan = weapon.pattern.roll(owner, base);
-			event.setAmount(plan.resolve(event.getEntity()));
+			CombatShields.setResolved(event, plan.resolve(event.getEntity()));
 			EquipmentEffects.contact(owner, event.getEntity(), stack, weapon.pattern, plan);
 		}
 	}

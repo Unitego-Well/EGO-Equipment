@@ -29,6 +29,7 @@ import net.neoforged.neoforge.registries.NeoForgeRegistries;
 import org.unitego.seedoflight.api.combat.CombatRelations;
 import org.unitego.seedoflight.api.combat.CombatAttributes;
 import org.unitego.seedoflight.api.combat.CombatResources;
+import org.unitego.seedoflight.api.combat.CombatShields;
 import org.unitego.seedoflight.api.combat.ResourceDamageEvent;
 import org.unitego.seedoflight.api.containment.WorkRisk.Channel;
 
@@ -197,7 +198,7 @@ final class EquipmentEffects {
 			float amount = CombatResources.resolve(victim, Map.of(channel, amounts.get(index++)));
 			if (amount > 0) {
 				var damage = level.registryAccess().lookupOrThrow(Registries.DAMAGE_TYPE).getOrThrow(key == null ? REPEAT : PERIODIC);
-				victim.hurtServer(level, new DamageSource(damage, actor, actor), amount);
+				CombatShields.hurtResolved(level, victim, new DamageSource(damage, actor, actor), amount);
 			}
 			next += key == null ? 1 : 20;
 			return index < amounts.size() && victim.isAlive();

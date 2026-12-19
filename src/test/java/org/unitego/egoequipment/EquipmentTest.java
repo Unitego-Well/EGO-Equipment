@@ -14,6 +14,7 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.common.NeoForge;
 import org.junit.jupiter.api.Test;
+import top.theillusivec4.curios.api.SlotContext;
 import org.unitego.seedoflight.api.combat.EquipmentComponents;
 import org.unitego.seedoflight.api.virtue.VirtueRequirements;
 import org.unitego.seedoflight.api.virtue.VirtueType;
@@ -73,6 +74,25 @@ class EquipmentTest {
 		var encoded = VirtueRequirements.CODEC.encodeStart(NbtOps.INSTANCE, override).getOrThrow();
 		when(stack.get(EquipmentComponents.REQUIREMENTS.get())).thenReturn(CustomData.of(encoded.asCompound().orElseThrow()));
 		assertFalse(twilight.allowed(player, stack));
+	}
+
+	@Test void suitSlotAndStackRequirementsApplyToTheWearer() {
+		var suit = (ArmorSuits.Suit) BuiltInRegistries.ITEM.getValue(Identifier.parse("lobecorp:mimicry_suit"));
+		var wearer = mock(ServerPlayer.class);
+		var stack = mock(ItemStack.class);
+		var primary = new SlotContext("ego_curios_suit", wearer, 0, false, true);
+		assertTrue(suit.canEquip(primary, stack));
+		assertFalse(suit.canEquip(new SlotContext("ego_curios_suit", wearer, 1, false, true), stack));
+		assertFalse(suit.canEquip(new SlotContext("ego_curios_suit", wearer, 0, true, true), stack));
+		var requirement = VirtueRequirements.fromLegacy(2, 0, 0, 0, 0);
+		var encoded = VirtueRequirements.CODEC.encodeStart(NbtOps.INSTANCE, requirement).getOrThrow();
+		when(stack.get(EquipmentComponents.REQUIREMENTS.get())).thenReturn(CustomData.of(encoded.asCompound().orElseThrow()));
+		assertFalse(suit.canEquip(primary, stack));
+		assertFalse(suit.canEquipFromUse(primary, stack));
+		var points = new AttributeInstance(VirtueType.FORTITUDE.attribute(), ignored -> {});
+		when(wearer.getAttribute(VirtueType.FORTITUDE.attribute())).thenReturn(points);
+		points.setBaseValue(30);
+		assertTrue(suit.canEquipFromUse(primary, stack));
 	}
 
 	@Test void originalsAndMirrorsUseThePhysicalHandForEveryCombo() {

@@ -32,6 +32,7 @@ import org.unitego.seedoflight.api.client.GeoAssets;
 import org.unitego.seedoflight.api.client.PlayerPoses;
 import org.unitego.seedoflight.api.client.WearableRenderer;
 import org.unitego.seedoflight.api.virtual.VirtualSpace;
+import org.unitego.seedoflight.api.virtue.VirtueRequirements;
 import top.theillusivec4.curios.api.client.ICurioRenderer;
 
 import java.util.List;
@@ -78,8 +79,11 @@ public final class EquipmentRenderers {
 
 	@SubscribeEvent public static void tooltip(ItemTooltipEvent event) {
 		var stack = event.getItemStack();
-		if (stack.getItem() instanceof Weapons.Weapon weapon && !event.getToolTip().isEmpty()) {
+		if (event.getToolTip().isEmpty()) return;
+		if (stack.getItem() instanceof Weapons.Weapon weapon) {
 			weapon.requirements(stack).addToTooltip(event.getToolTip()::add, event.getEntity(), false);
+		} else if (stack.getItem() instanceof ArmorSuits.Suit || stack.getItem() instanceof ArmorSuits.Piece) {
+			VirtueRequirements.NONE.forStack(stack).addToTooltip(event.getToolTip()::add, event.getEntity(), false);
 		}
 	}
 

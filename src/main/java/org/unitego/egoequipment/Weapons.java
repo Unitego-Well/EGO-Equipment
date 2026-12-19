@@ -5,7 +5,6 @@ import com.geckolib.animatable.client.GeoRenderProvider;
 import com.geckolib.animatable.instance.AnimatableInstanceCache;
 import com.geckolib.animatable.manager.AnimatableManager;
 import com.geckolib.util.GeckoLibUtil;
-import net.minecraft.nbt.NbtOps;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.DamageTypeTags;
@@ -265,9 +264,7 @@ final class Weapons {
 		final VirtueRequirements requirements;
 
 		VirtueRequirements requirements(ItemStack stack) {
-			var data = stack.get(EquipmentComponents.REQUIREMENTS.get());
-			return data == null ? requirements : VirtueRequirements.CODEC.parse(NbtOps.INSTANCE, data.copyTag())
-					.result().orElse(requirements);
+			return requirements.forStack(stack);
 		}
 
 		boolean allowed(Player player, ItemStack stack) {

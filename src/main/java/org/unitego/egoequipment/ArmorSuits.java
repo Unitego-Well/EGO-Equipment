@@ -6,6 +6,7 @@ import com.geckolib.animatable.manager.AnimatableManager;
 import com.geckolib.util.GeckoLibUtil;
 import net.minecraft.core.Holder;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.entity.EquipmentSlotGroup;
@@ -16,6 +17,7 @@ import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.ItemAttributeModifiers;
+import net.minecraft.world.item.component.ItemLore;
 import net.minecraft.world.item.equipment.ArmorType;
 import net.minecraft.world.item.equipment.EquipmentAssets;
 import net.minecraft.world.item.equipment.Equippable;
@@ -24,6 +26,8 @@ import net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent;
 import net.neoforged.neoforge.registries.DeferredItem;
 import net.neoforged.neoforge.registries.DeferredRegister;
 import org.unitego.seedoflight.api.combat.CombatAttributes;
+import org.unitego.seedoflight.api.combat.EquipmentComponents;
+import org.unitego.seedoflight.api.virtue.VirtueRequirements;
 import org.unitego.seedoflight.api.containment.EmployeeEquipmentEvent;
 import top.theillusivec4.curios.api.CurioAttributeModifiers;
 import top.theillusivec4.curios.api.CuriosApi;
@@ -32,6 +36,7 @@ import top.theillusivec4.curios.api.type.capability.ICurioItem;
 
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 import static org.unitego.egoequipment.ArmorSuits.Grade.*;
@@ -146,7 +151,7 @@ final class ArmorSuits {
 				addPart(modifiers, part, CombatAttributes.SPIRIT, resistance(part, spirit, 1));
 				addPart(modifiers, part, CombatAttributes.EROSION, resistance(part, erosion, 1.5));
 				addPart(modifiers, part, CombatAttributes.SOUL, resistance(part, soul, 2));
-				return new Piece(properties.attributes(modifiers.build()), part);
+				return new Piece(describe(properties, name, grade).attributes(modifiers.build()), part);
 			});
 		}
 		return ITEMS.registerItem(name + "_suit", properties -> {
@@ -158,8 +163,13 @@ final class ArmorSuits {
 			add(modifiers, CombatAttributes.SPIRIT, spirit - 1);
 			add(modifiers, CombatAttributes.EROSION, erosion - 1.5);
 			add(modifiers, CombatAttributes.SOUL, soul - 2);
-			return new Suit(properties, modifiers.build());
+			return new Suit(describe(properties, name, grade), modifiers.build());
 		});
+	}
+
+	private static Item.Properties describe(Item.Properties properties, String name, Grade grade) {
+		return properties.component(EquipmentComponents.DANGER_LEVEL.get(), grade.name().toLowerCase(Locale.ROOT))
+				.component(DataComponents.LORE, new ItemLore(List.of(Component.translatable("armor_suit.lobecorp." + name + ".description"))));
 	}
 
 	static double resistance(ArmorType part, double value, double base) {
@@ -227,7 +237,13 @@ final class ArmorSuits {
 
 		@Override
 		public boolean canEquip(SlotContext context, ItemStack stack) {
-			return context.identifier().equals(SLOT) && context.index() == 0 && !context.cosmetic();
+			return context.identifier().equals(SLOT) && context.index() == 0 && !context.cosmetic()
+					&& VirtueRequirements.NONE.forStack(stack).canUse(context.entity());
+		}
+
+		@Override
+		public boolean canEquipFromUse(SlotContext context, ItemStack stack) {
+			return canEquip(context, stack);
 		}
 	}
 }

@@ -5,6 +5,7 @@ import com.geckolib.animatable.client.GeoRenderProvider;
 import com.geckolib.animatable.instance.AnimatableInstanceCache;
 import com.geckolib.animatable.manager.AnimatableManager;
 import com.geckolib.util.GeckoLibUtil;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.DamageTypeTags;
@@ -21,6 +22,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.ItemUseAnimation;
 import net.minecraft.world.item.component.ItemAttributeModifiers;
+import net.minecraft.world.item.component.UseEffects;
 import net.minecraft.world.level.Level;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.common.NeoForge;
@@ -89,7 +91,7 @@ final class Weapons {
 				VirtueRequirements.NONE);
 		weapon("standard_training_ego", "teth", 6, 1.6, 3, AttackPattern.WHITE,
 				VirtueRequirements.NONE);
-		weapon("screaming_wedge", "he", 12, 2, 3, AttackPattern.WHITE,
+		crossbow("screaming_wedge", "he", 12, 2, 3, AttackPattern.WHITE,
 				VirtueRequirements.fromLegacy(0, 2, 0, 0, 0));
 		weapon("harmony", "he", 40, 5, 3, Skills.flight(12, SPIRIT),
 				VirtueRequirements.fromLegacy(2, 0, 0, 0, 2));
@@ -121,11 +123,11 @@ final class Weapons {
 				VirtueRequirements.NONE);
 		weapon("hornet", "waw", 7.5, 1, 3, Skills.flight(12, PHYSICS),
 				VirtueRequirements.fromLegacy(3, 0, 0, 0, 0));
-		weapon("faint_aroma", "waw", 15, 2, 3, AttackPattern.WHITE,
+		crossbow("faint_aroma", "waw", 15, 2, 3, AttackPattern.WHITE,
 				VirtueRequirements.fromLegacy(0, 3, 0, 0, 0));
 		weapon("exuviae", "waw", 42.5, 5, 3, Skills.flight(12, PHYSICS),
 				VirtueRequirements.fromLegacy(0, 0, 0, 0, 4));
-		weapon("hypocrisy", "waw", 15, 2, 3,
+		crossbow("hypocrisy", "waw", 15, 2, 3, AttackPattern.NORMAL,
 				VirtueRequirements.fromLegacy(0, 3, 0, 0, 0));
 		weapon("in_the_name_of_love_and_hate", "waw", 6.5, 0.83, 3, Skills.LOVE, AttackPattern.LOVE,
 				VirtueRequirements.fromLegacy(3, 0, 0, 3, 4));
@@ -197,8 +199,7 @@ final class Weapons {
 		if (event.getEntity() instanceof ServerPlayer defender && defender.getUseItem().getItem() instanceof Weapon guard
 				&& guard.skill == Skills.GUARD && defender.getTicksUsingItem() < 20 && !source.is(DamageTypeTags.BYPASSES_SHIELD)
 				&& source.getSourcePosition() != null && defender.getLookAngle().dot(source.getSourcePosition().subtract(defender.position())) > 0) {
-			if (event.getAmount() > 0 && Combo.parry(defender)) event.setCanceled(true);
-			else event.setAmount(event.getAmount() * 0.5F);
+			if (event.getAmount() > 0) Combo.block(defender, event);
 		}
 		if (event.isCanceled() || !source.is(DamageTypes.PLAYER_ATTACK) || !(source.getDirectEntity() instanceof ServerPlayer owner)) return;
 		var stack = owner.getMainHandItem();
@@ -216,12 +217,17 @@ final class Weapons {
 
 	private static void weapon(String name, String danger, double damage, double speed, double reach,
 	                           VirtueRequirements requirements) {
-		weapon(name, danger, damage, speed, reach, null, AttackPattern.NORMAL, requirements);
+		weapon(name, danger, damage, speed, reach, AttackPattern.NORMAL, requirements);
 	}
 
 	private static void weapon(String name, String danger, double damage, double speed, double reach, AttackPattern pattern,
 	                           VirtueRequirements requirements) {
-		weapon(name, danger, damage, speed, reach, null, pattern, requirements);
+		register(name, danger, damage, speed, reach, true, null, pattern, requirements);
+	}
+
+	private static void crossbow(String name, String danger, double damage, double speed, double reach, AttackPattern pattern,
+	                             VirtueRequirements requirements) {
+		register(name, danger, damage, speed, reach, false, null, pattern, requirements);
 	}
 
 	private static void weapon(String name, String danger, double damage, double speed, double reach, Skills.Action skill,
@@ -237,8 +243,20 @@ final class Weapons {
 
 	private static void weapon(String name, String danger, double damage, double speed, double reach, Skills.Action skill, AttackPattern pattern,
 	                           VirtueRequirements requirements) {
-		ITEMS.registerItem(name + "_weapon", properties -> new Weapon(properties.component(EquipmentComponents.DANGER_LEVEL.get(), danger),
-				damage, speed, reach, skill, pattern, requirements));
+		register(name, danger, damage, speed, reach, false, skill, pattern, requirements);
+	}
+
+	private static void register(String name, String danger, double damage, double speed, double reach, boolean nativeMelee,
+	                             Skills.Action skill, AttackPattern pattern, VirtueRequirements requirements) {
+		ITEMS.registerItem(name + "_weapon", properties -> {
+			properties.component(EquipmentComponents.DANGER_LEVEL.get(), danger);
+			if (skill == Skills.GUARD) {
+				// The guard already shares the melee speed modifier with attacks.
+				var defaults = UseEffects.DEFAULT;
+				properties.component(DataComponents.USE_EFFECTS, new UseEffects(defaults.canSprint(), defaults.interactVibrations(), 1));
+			}
+			return new Weapon(properties, damage, speed, reach, nativeMelee, skill, pattern, requirements);
+		});
 	}
 
 	private static VirtueRequirements twilight() {
@@ -255,6 +273,7 @@ final class Weapons {
 		@Override public void registerControllers(AnimatableManager.ControllerRegistrar controllers) {}
 		@Override public void createGeoRenderer(Consumer<GeoRenderProvider> consumer) { consumer.accept(EquipmentRenderers.held(this)); }
 
+		final boolean nativeMelee;
 		final Skills.Action skill;
 		final AttackPattern pattern;
 		final float damage;
@@ -271,9 +290,10 @@ final class Weapons {
 			return requirements(stack).canUse(player);
 		}
 
-		Weapon(Properties properties, double damage, double speed, double reach, Skills.Action skill, AttackPattern pattern,
-		       VirtueRequirements requirements) {
+		Weapon(Properties properties, double damage, double speed, double reach, boolean nativeMelee, Skills.Action skill,
+		       AttackPattern pattern, VirtueRequirements requirements) {
 			super(properties.stacksTo(1).fireResistant().attributes(modifiers(damage, speed, reach)));
+			this.nativeMelee = nativeMelee;
 			this.requirements = requirements;
 			this.skill = skill;
 			this.pattern = pattern;
@@ -286,12 +306,16 @@ final class Weapons {
 		@Override public InteractionResult use(Level level, Player player, InteractionHand hand) {
 			if (skill == null || hand != InteractionHand.MAIN_HAND && !skill.dual()) return InteractionResult.PASS;
 			var stack = player.getItemInHand(hand);
-			if (!allowed(player, stack) || player.isSpectator() || ResourceBreaks.preventsCombat(player) || player.getCooldowns().isOnCooldown(stack)) return InteractionResult.FAIL;
+			if (!player.isAlive() || !allowed(player, stack) || player.isSpectator() || ResourceBreaks.preventsCombat(player)
+					|| player.getCooldowns().isOnCooldown(stack)) return InteractionResult.FAIL;
 			if (skill == Skills.LOVE) {
 				if (player instanceof ServerPlayer actor && !Combo.special(actor)) return InteractionResult.FAIL;
 			} else if (skill.windup() > 0) {
 				player.startUsingItem(hand);
-				if (skill == Skills.GUARD && player instanceof ServerPlayer actor) Combo.guard(actor);
+				if (skill == Skills.GUARD && player instanceof ServerPlayer actor) {
+					if (!actor.isUsingItem() || actor.getUseItem() != stack) return InteractionResult.FAIL;
+					Combo.guard(actor);
+				}
 			}
 			else if (player instanceof ServerPlayer actor) cast(actor, stack);
 			return InteractionResult.SUCCESS;
@@ -301,6 +325,9 @@ final class Weapons {
 			return skill == null ? ItemUseAnimation.NONE : skill == Skills.GUARD ? ItemUseAnimation.BLOCK : ItemUseAnimation.BOW;
 		}
 		@Override public int getUseDuration(ItemStack stack, LivingEntity entity) { return skill == Skills.GUARD ? 20 : 72000; }
+		@Override public void onStopUsing(ItemStack stack, LivingEntity entity, int remaining) {
+			if (skill == Skills.GUARD && entity instanceof ServerPlayer player) Combo.stopGuard(player, stack);
+		}
 		@Override public boolean releaseUsing(ItemStack stack, Level level, LivingEntity entity, int remaining) {
 			if (skill == null || skill == Skills.GUARD || !(entity instanceof ServerPlayer actor) || !actor.isAlive()
 					|| !allowed(actor, stack) || actor.isSpectator() || ResourceBreaks.preventsCombat(actor) || actor.getCooldowns().isOnCooldown(stack) || actor.getItemInHand(actor.getUsedItemHand()) != stack

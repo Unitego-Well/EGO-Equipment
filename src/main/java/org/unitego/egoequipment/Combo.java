@@ -9,12 +9,16 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.HumanoidArm;
+import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.attachment.AttachmentType;
 import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent;
+import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
@@ -36,21 +40,32 @@ import java.util.Optional;
 import java.util.UUID;
 
 final class Combo {
+	static final AttributeModifier MOVEMENT = new AttributeModifier(Identifier.parse("lobecorp:melee_movement"),
+			-0.5, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
+	static final int CHARGE_TICKS = 10;
+	static final int PRESS_TIMEOUT = 200;
+	private static final int BUFFER_TICKS = 5;
 	private static final DeferredRegister<AttachmentType<?>> TYPES = DeferredRegister.create(NeoForgeRegistries.Keys.ATTACHMENT_TYPES, "ego_equipment");
-	private static final DeferredHolder<AttachmentType<?>, AttachmentType<Combo>> STATE = TYPES.register("combo", () -> AttachmentType.builder(Combo::new).build());
+	static final DeferredHolder<AttachmentType<?>, AttachmentType<Combo>> STATE = TYPES.register("combo", () -> AttachmentType.builder(Combo::new).build());
 	static final DeferredHolder<AttachmentType<?>, AttachmentType<WeaponMotion>> VISUAL = TYPES.register("weapon_motion", WeaponMotion::type);
 	private final Map<UUID, Contact> struck = new HashMap<>();
 	private ItemStack source;
 	private HumanoidArm arm;
 	private ServerLevel level;
 	private int slot;
+	private long swingUntil;
 	private long pressed = -1;
 	private long lastPress = -1;
 	private long started;
 	private long guardUntil;
 	private boolean counter;
 	private Motion motion;
-	private Motion buffered;
+	private boolean recovering;
+	private boolean held;
+	private long bufferedUntil;
+	private Motion continuation;
+	private long recoveryUntil;
+	private long continueUntil;
 	private boolean fired;
 	private boolean displayed;
 	private float yaw;
@@ -58,17 +73,38 @@ final class Combo {
 	private float amount;
 	private double rate;
 
+	record Miss(int slot) implements CustomPacketPayload {
+		static final Type<Miss> TYPE = new Type<>(Identifier.parse("ego_equipment:melee_miss"));
+		static final StreamCodec<RegistryFriendlyByteBuf, Miss> CODEC = StreamCodec.composite(
+				ByteBufCodecs.VAR_INT, Miss::slot, Miss::new);
+		@Override public Type<Miss> type() { return TYPE; }
+
+		void accept(ServerPlayer player) {
+			var stack = player.getMainHandItem();
+			if (slot == player.getInventory().getSelectedSlot() && stack.getItem() instanceof Weapons.Weapon weapon
+					&& weapon.nativeMelee && weapon.allowed(player, stack)) swing(player);
+		}
+	}
+
 	record Edge(int slot, boolean press) implements CustomPacketPayload {
 		static final Type<Edge> TYPE = new Type<>(Identifier.parse("ego_equipment:combo"));
 		static final StreamCodec<RegistryFriendlyByteBuf, Edge> CODEC = StreamCodec.composite(
 				ByteBufCodecs.VAR_INT, Edge::slot, ByteBufCodecs.BOOL, Edge::press, Edge::new);
 		@Override public Type<Edge> type() { return TYPE; }
+
+		void accept(ServerPlayer player) {
+			var stack = player.getMainHandItem();
+			if (slot != player.getInventory().getSelectedSlot() || !handles(stack) || !canAct(player)
+					|| !((Weapons.Weapon) stack.getItem()).allowed(player, stack)) return;
+			var current = press ? state(player) : player.getExistingDataOrNull(STATE);
+			if (current != null && current.bound(player)) current.input(player, press);
+		}
 	}
 
 	enum Motion {
 		LIGHT(7 / 1.2, 11 / 1.2, 10, 1), SECOND(7 / 1.2, 10, 10, 1), THIRD(5, 10, 10, 1), HEAVY(0, 2.5, 2.5, 2),
-		PUSH(0, 1, 7, 0.25F), COUNTER(13 / 1.8, 10, 10, 2.5F), FOLLOW(10, 15, 15, 1),
-		STAFF(11, 14, 16, 1), RETURN(5, 12, 21, 1), SPECIAL(29 / 2.4, 60 / 2.4, 180 / 2.4, 1);
+		PUSH(0, 1, 20 / 3.0, 0.25F), COUNTER(13 / 1.8, 10, 10, 2.5F), FOLLOW(10, 15, 15, 1),
+		STAFF(11, 14, 18, 1), RETURN(5, 12, 21, 1), SPECIAL(29 / 2.4, 60 / 2.4, 180 / 2.4, 1);
 		final double begin;
 		final double end;
 		final double length;
@@ -83,12 +119,22 @@ final class Combo {
 
 		Motion next() {
 			return switch (this) {
-				case LIGHT -> SECOND;
+				case LIGHT, HEAVY -> SECOND;
 				case SECOND, FOLLOW -> THIRD;
 				case COUNTER -> FOLLOW;
 				case STAFF -> RETURN;
 				default -> null;
 			};
+		}
+
+		boolean ordinaryRecovery(double elapsed) {
+			return this == STAFF && elapsed >= end || this == SPECIAL && elapsed >= 159 / 2.4;
+		}
+
+		long duration(double speed) {
+			// The first staff strike starts its four-tick fade after the final sweep.
+			if (this == STAFF) return (long) Math.ceil(end / speed) + (long) Math.ceil((length - end) / speed);
+			return (long) Math.ceil(length / speed);
 		}
 	}
 
@@ -100,29 +146,61 @@ final class Combo {
 
 	static void init(IEventBus bus) {
 		TYPES.register(bus);
-		bus.addListener((RegisterPayloadHandlersEvent event) -> event.registrar("1").playToClient(Slash.TYPE, Slash.CODEC));
-		bus.addListener((RegisterPayloadHandlersEvent event) -> event.registrar("1").playToServer(Edge.TYPE, Edge.CODEC, (edge, context) -> {
-			if (!(context.player() instanceof ServerPlayer player) || !player.isAlive() || player.isSpectator()
-					|| ResourceBreaks.preventsCombat(player) || player.getInventory().getSelectedSlot() != edge.slot || !handles(player.getMainHandItem())) return;
+		bus.addListener((RegisterPayloadHandlersEvent event) -> {
+			var registrar = event.registrar("1");
+			registrar.playToClient(Slash.TYPE, Slash.CODEC);
+			registrar.playToServer(Edge.TYPE, Edge.CODEC, (edge, context) -> {
+				if (context.player() instanceof ServerPlayer player) edge.accept(player);
+			});
+			registrar.playToServer(Miss.TYPE, Miss.CODEC, (miss, context) -> {
+				if (context.player() instanceof ServerPlayer player) miss.accept(player);
+			});
+		});
+		NeoForge.EVENT_BUS.addListener(EventPriority.LOWEST, (AttackEntityEvent event) -> {
+			var player = event.getEntity();
 			var stack = player.getMainHandItem();
-			if (((Weapons.Weapon) stack.getItem()).allowed(player, stack)) state(player).input(player, edge.press);
-		}));
-		NeoForge.EVENT_BUS.addListener((AttackEntityEvent event) -> {
-			var stack = event.getEntity().getMainHandItem();
-			if (handles(stack) || stack.getItem() instanceof Weapons.Weapon weapon && !weapon.allowed(event.getEntity(), stack)) {
-				event.setCanceled(true);
-			}
+			if (!(stack.getItem() instanceof Weapons.Weapon weapon)) return;
+			if (handles(stack) || !weapon.allowed(player, stack)) event.setCanceled(true);
+			else if (weapon.nativeMelee && player instanceof ServerPlayer actor) swing(actor);
 		});
 		NeoForge.EVENT_BUS.addListener((PlayerTickEvent.Post event) -> {
 			if (!(event.getEntity() instanceof ServerPlayer player)) return;
 			var combo = player.getExistingDataOrNull(STATE);
 			if (combo == null) return;
-			if (!combo.bound(player) || !player.isAlive() || player.isSpectator() || ResourceBreaks.preventsCombat(player)) {
-				player.removeData(VISUAL);
-				player.removeData(STATE);
-			}
+			if (!combo.bound(player) || !canAct(player)) clear(player);
 			else combo.advance(player);
 		});
+		NeoForge.EVENT_BUS.addListener((EntityLeaveLevelEvent event) -> {
+			if (!(event.getEntity() instanceof ServerPlayer player)) return;
+			var combo = player.getExistingDataOrNull(STATE);
+			if (combo != null && combo.level == event.getLevel()) clear(player);
+		});
+	}
+
+	private static boolean canAct(ServerPlayer player) {
+		return player.isAlive() && !player.isSpectator() && !ResourceBreaks.preventsCombat(player);
+	}
+
+	private static void swing(ServerPlayer player) {
+		if (!canAct(player)) return;
+		var combo = state(player);
+		combo.swingUntil = combo.level.getGameTime() + Math.max(1, player.getCurrentSwingDuration());
+		slow(player, true);
+	}
+
+	private static void slow(ServerPlayer player, boolean active) {
+		var speed = player.getAttribute(Attributes.MOVEMENT_SPEED);
+		if (speed == null || speed.hasModifier(MOVEMENT.id()) == active) return;
+		if (active) speed.addTransientModifier(MOVEMENT);
+		else speed.removeModifier(MOVEMENT.id());
+	}
+
+	private static void clear(ServerPlayer player) {
+		var state = player.removeData(STATE);
+		if (state == null) return;
+		if (state.swingUntil == 0) player.removeData(VISUAL);
+		slow(player, false);
+		if (state.guardUntil > 0 && player.getUseItem() == state.source) player.stopUsingItem();
 	}
 
 	static boolean handles(ItemStack stack) {
@@ -138,7 +216,7 @@ final class Combo {
 	private static Combo state(ServerPlayer player) {
 		var state = player.getExistingDataOrNull(STATE);
 		if (state != null && state.bound(player)) return state;
-		if (state != null) player.removeData(VISUAL);
+		if (state != null) clear(player);
 		var next = new Combo();
 		next.source = player.getMainHandItem();
 		next.arm = player.getMainArm();
@@ -151,55 +229,91 @@ final class Combo {
 	static void guard(ServerPlayer player) {
 		var state = state(player);
 		state.motion = null;
-		state.buffered = null;
+		state.continuation = null;
+		state.held = false;
+		state.bufferedUntil = 0;
 		state.pressed = -1;
 		state.counter = false;
 		state.guardUntil = state.level.getGameTime() + 20;
+		slow(player, true);
 		WeaponMotion.start(player, Optional.empty(), 1, false);
 		player.getCooldowns().addCooldown(state.source, 60);
 	}
 
-	static boolean parry(ServerPlayer player) {
+	static void stopGuard(ServerPlayer player, ItemStack stack) {
 		var state = player.getExistingDataOrNull(STATE);
-		if (state == null || !state.bound(player) || state.guardUntil - player.level().getGameTime() <= 10) return false;
-		state.counter = true;
-		var cooldowns = player.getCooldowns();
-		cooldowns.removeCooldown(cooldowns.getCooldownGroup(state.source));
-		return true;
+		if (state == null || state.source != stack || state.guardUntil == 0) return;
+		state.guardUntil = 0;
+		clear(player);
+	}
+
+	static void block(ServerPlayer player, LivingIncomingDamageEvent event) {
+		var state = player.getExistingDataOrNull(STATE);
+		if (state == null || !state.bound(player) || !canAct(player) || player.getUseItem() != state.source) return;
+		long remaining = state.guardUntil - state.level.getGameTime();
+		if (remaining > 10) {
+			state.counter = true;
+			var cooldowns = player.getCooldowns();
+			cooldowns.removeCooldown(cooldowns.getCooldownGroup(state.source));
+			event.setCanceled(true);
+		} else if (remaining > 0) event.setAmount(event.getAmount() * 0.5F);
 	}
 
 	static boolean special(ServerPlayer player) {
 		var state = state(player);
-		if (state.motion != null) return false;
+		if (state.motion != null && !state.recovering) return false;
 		state.begin(player, Motion.SPECIAL);
 		player.getCooldowns().addCooldown(state.source, 200);
 		return true;
 	}
 
+	private double attackRate(ServerPlayer player) {
+		var weapon = (Weapons.Weapon) source.getItem();
+		return Math.max(0.05, player.getAttributeValue(Attributes.ATTACK_SPEED) / weapon.speed);
+	}
+
 	private void input(ServerPlayer player, boolean press) {
 		long now = level.getGameTime();
-		if (press) {
-			if (lastPress == now || pressed >= 0) return;
-			lastPress = now;
-			if (guardUntil > now && player.isUsingItem() && player.getUseItem() == source) {
-				player.stopUsingItem();
-				guardUntil = 0;
-				begin(player, counter ? Motion.COUNTER : Motion.PUSH);
-			} else if (motion != null) buffered = motion.next();
-			else if (((Weapons.Weapon) source.getItem()).skill == Skills.LOVE) begin(player, Motion.STAFF);
-			else {
-				pressed = now;
-				WeaponMotion.start(player, Optional.of(Motion.HEAVY), 1, true);
+		if (!press) {
+			if (pressed >= 0) {
+				if (now - pressed >= PRESS_TIMEOUT) clear(player);
+				else begin(player, (now - pressed) * rate >= CHARGE_TICKS ? Motion.HEAVY : Motion.LIGHT);
+			} else if (held && motion != Motion.COUNTER) {
+				held = false;
+				bufferedUntil = now + BUFFER_TICKS;
 			}
-		} else if (pressed >= 0) {
-			begin(player, now - pressed >= 10 ? Motion.HEAVY : Motion.LIGHT);
-			pressed = -1;
+			return;
+		}
+		if (lastPress == now || pressed >= 0) return;
+		lastPress = now;
+		if (guardUntil > now && player.isUsingItem() && player.getUseItem() == source) {
+			guardUntil = 0;
+			player.stopUsingItem();
+			begin(player, counter ? Motion.COUNTER : Motion.PUSH);
+		} else if (motion != null && !recovering) {
+			if (motion == Motion.STAFF) bufferedUntil = now + BUFFER_TICKS;
+			else if (motion.next() != null) held = true;
+		} else if (motion == Motion.STAFF || continuation != null && now < continueUntil) {
+			begin(player, motion == Motion.STAFF ? Motion.RETURN : continuation);
+		} else if (((Weapons.Weapon) source.getItem()).skill == Skills.LOVE) {
+			begin(player, Motion.STAFF);
+		} else {
+			continuation = null;
+			guardUntil = 0;
+			pressed = now;
+			rate = attackRate(player);
+			slow(player, true);
+			WeaponMotion.start(player, Optional.of(Motion.HEAVY), rate, true);
 		}
 	}
 
 	private void begin(ServerPlayer player, Motion next) {
 		motion = next;
-		buffered = null;
+		recovering = false;
+		continuation = null;
+		pressed = -1;
+		held = false;
+		bufferedUntil = 0;
 		struck.clear();
 		started = level.getGameTime();
 		fired = false;
@@ -207,7 +321,8 @@ final class Combo {
 		yaw = player.getYRot();
 		pitch = player.getXRot();
 		var weapon = (Weapons.Weapon) source.getItem();
-		rate = Math.clamp(player.getAttributeValue(Attributes.ATTACK_SPEED) / weapon.speed, 0.25, 4);
+		if (next != Motion.HEAVY) rate = attackRate(player);
+		slow(player, true);
 		WeaponMotion.start(player, Optional.of(next), rate, false);
 		float base = weapon.damage + source.getOrDefault(EquipmentComponents.REINFORCEMENT.get(), 0);
 		amount = EquipmentDamageEvent.apply(player, source, base * next.power);
@@ -216,12 +331,17 @@ final class Combo {
 
 	private void advance(ServerPlayer player) {
 		long now = level.getGameTime();
-		if (pressed >= 0 && now - pressed > 200) pressed = -1;
 		if (motion == null) {
-			if (guardUntil <= now && pressed < 0) {
-				player.removeData(VISUAL);
-				player.removeData(STATE);
+			if (swingUntil > now || pressed >= 0 && now - pressed < PRESS_TIMEOUT) return;
+			if (guardUntil > now && player.isUsingItem() && player.getUseItem() == source) return;
+			if (continuation != null) {
+				if (now < recoveryUntil && moving(player)) {
+					continueUntil -= recoveryUntil - now;
+					recoveryUntil = now;
+				}
+				if (now < continueUntil) return;
 			}
+			clear(player);
 			return;
 		}
 		double elapsed = (now - started) * rate;
@@ -231,13 +351,25 @@ final class Combo {
 			Skills.stars(player, amount, yaw, pitch, motion == Motion.SPECIAL);
 		}
 		if (motion != Motion.PUSH && elapsed >= motion.begin && elapsed - rate < motion.end) contact(player, now);
-		if (elapsed >= motion.length) {
-			if (buffered == null) {
-				motion = null;
-				player.removeData(VISUAL);
-			}
-			else begin(player, buffered);
-		}
+		// Accept replacements only after processing the final sweep of the current strike.
+		recovering = motion.ordinaryRecovery(elapsed);
+		boolean queued = held || now < bufferedUntil;
+		if (now - started < motion.duration(rate) && !(recovering && (queued || moving(player)))) return;
+		if (queued && motion.next() != null) {
+			begin(player, motion.next());
+		} else if (motion.next() != null && motion != Motion.COUNTER) {
+			// Mimicry releases the movement modifier as soon as ordinary recovery starts.
+			continuation = motion.next();
+			recoveryUntil = now + (motion == Motion.STAFF || moving(player) ? 0 : 2);
+			continueUntil = recoveryUntil + (motion == Motion.STAFF ? 10 : 5);
+			motion = null;
+			player.removeData(VISUAL);
+			slow(player, false);
+		} else clear(player);
+	}
+
+	private static boolean moving(ServerPlayer player) {
+		return player.getLastClientMoveIntent().horizontalDistanceSqr() > 0;
 	}
 
 	private void contact(ServerPlayer player, long now) {

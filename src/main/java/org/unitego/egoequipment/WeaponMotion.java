@@ -50,9 +50,10 @@ record WeaponMotion(long stack, long started, double speed, Optional<Combo.Motio
 	PlayerClips.Frame frame(Player player, float partial) {
 		var held = player.getMainHandItem();
 		if (!Combo.handles(held) || GeoItem.getId(held) != stack || left != (player.getMainArm() == HumanoidArm.LEFT)) return null;
-		double ticks = (player.level().getGameTime() - started + partial) * speed;
-		if (ticks < 0 || ticks >= (charging ? 200 : action.isEmpty() ? 20 : action.get().length)) return null;
-		return sample(ticks);
+		double age = player.level().getGameTime() - started + partial;
+		long duration = charging ? Combo.PRESS_TIMEOUT : action.isEmpty() ? 20 : action.get().duration(speed);
+		if (age < 0 || age >= duration) return null;
+		return sample(age * speed);
 	}
 
 	PlayerClips.Frame sample(double ticks) {
@@ -64,7 +65,8 @@ record WeaponMotion(long stack, long started, double speed, Optional<Combo.Motio
 			case LIGHT -> Clips.MIMICRY.sample("light_attack_1", arm, seconds);
 			case SECOND -> Clips.MIMICRY.sample("light_attack_2", arm, seconds);
 			case THIRD -> Clips.MIMICRY.sample("light_attack_3", arm, seconds);
-			case HEAVY -> Clips.MIMICRY.sample("heavy_attack", arm, charging ? Math.min(HEAVY_START, seconds) : HEAVY_START + seconds);
+			case HEAVY -> Clips.MIMICRY.sample("heavy_attack", arm,
+					charging ? (ticks < Combo.CHARGE_TICKS ? seconds : HEAVY_START) : HEAVY_START + seconds);
 			case PUSH -> Clips.MIMICRY.sample("push", arm, seconds);
 			case COUNTER -> Clips.MIMICRY.sample("counter", arm, seconds);
 			case FOLLOW -> Clips.MIMICRY.sample("counter_follow_up", arm, seconds);

@@ -9,7 +9,10 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.ai.attributes.AttributeInstance;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.HitResult;
@@ -19,6 +22,7 @@ import net.neoforged.fml.ModList;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.ComputeFovModifierEvent;
 import net.neoforged.neoforge.client.event.EntityRenderersEvent;
 import net.neoforged.neoforge.client.event.InputEvent;
 import net.neoforged.neoforge.client.event.RenderHandEvent;
@@ -26,6 +30,7 @@ import net.neoforged.neoforge.client.network.ClientPacketDistributor;
 import net.neoforged.neoforge.client.network.event.RegisterClientPayloadHandlersEvent;
 import net.neoforged.neoforge.client.renderstate.RegisterRenderStateModifiersEvent;
 import net.neoforged.neoforge.event.entity.player.ItemTooltipEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import org.unitego.seedoflight.api.client.CutRenderer;
 import org.unitego.seedoflight.api.client.FirstPersonHands;
 import org.unitego.seedoflight.api.client.GeoAssets;
@@ -87,21 +92,58 @@ public final class EquipmentRenderers {
 		}
 	}
 
+	@SubscribeEvent public static void miss(PlayerInteractEvent.LeftClickEmpty event) {
+		if (ModList.get().isLoaded("lobecorp")) return;
+		var player = event.getEntity();
+		var stack = player.getMainHandItem();
+		if (!player.isSpectator() && stack.getItem() instanceof Weapons.Weapon weapon && weapon.nativeMelee) {
+			ClientPacketDistributor.sendToServer(new Combo.Miss(player.getInventory().getSelectedSlot()));
+		}
+	}
+
+	@SubscribeEvent public static void meleeFov(ComputeFovModifierEvent event) {
+		if (ModList.get().isLoaded("lobecorp")) return;
+		var player = event.getPlayer();
+		var speed = player.getAttribute(Attributes.MOVEMENT_SPEED);
+		if (speed == null || !speed.hasModifier(Combo.MOVEMENT.id())) return;
+		float walking = player.getAbilities().getWalkingSpeed();
+		if (walking == 0) return;
+		var unrestricted = new AttributeInstance(Attributes.MOVEMENT_SPEED, ignored -> {});
+		unrestricted.replaceFrom(speed);
+		unrestricted.removeModifier(Combo.MOVEMENT.id());
+		float actual = (float) speed.getValue() / walking + 1;
+		float normal = (float) unrestricted.getValue() / walking + 1;
+		float corrected = event.getFovModifier() * normal / actual;
+		float delta = Mth.lerp(event.getFovScale(), 1, corrected) - Mth.lerp(event.getFovScale(), 1, event.getFovModifier());
+		event.setNewFovModifier(event.getNewFovModifier() + delta);
+	}
+
 	@SubscribeEvent public static void attack(InputEvent.InteractionKeyMappingTriggered event) {
 		if (!event.isAttack() || event.isCanceled() || ModList.get().isLoaded("lobecorp")) return;
 		var game = Minecraft.getInstance();
 		if (game.player == null || game.player.isSpectator() || game.hitResult == null || game.hitResult.getType() == HitResult.Type.BLOCK
 				|| !Combo.handles(game.player.getMainHandItem())) return;
 		event.setCanceled(true);
+		press(game.player);
+	}
+
+	private static void press(Player player) {
 		if (held != null) return;
-		held = game.player.getMainHandItem();
-		slot = game.player.getInventory().getSelectedSlot();
+		held = player.getMainHandItem();
+		slot = player.getInventory().getSelectedSlot();
 		ClientPacketDistributor.sendToServer(new Combo.Edge(slot, true));
 	}
 
 	@SubscribeEvent public static void release(ClientTickEvent.Post event) {
 		var game = Minecraft.getInstance();
 		if (game.level != null && game.player != null && !game.isPaused() && !ModList.get().isLoaded("lobecorp")) {
+			// Vanilla consumes attack clicks without starting an attack while using an item.
+			var player = game.player;
+			if (game.screen == null && game.options.keyAttack.isDown() && player.isUsingItem()
+					&& player.getUseItem() == player.getMainHandItem()
+					&& player.getUseItem().getItem() instanceof Weapons.Weapon weapon && weapon.skill == Skills.GUARD) {
+				press(player);
+			}
 			var level = game.level;
 			long now = level.getGameTime();
 			for (var view : VirtualSpace.views(game.player)) {

@@ -104,10 +104,14 @@ final class Combo {
 		bus.addListener((RegisterPayloadHandlersEvent event) -> event.registrar("1").playToServer(Edge.TYPE, Edge.CODEC, (edge, context) -> {
 			if (!(context.player() instanceof ServerPlayer player) || !player.isAlive() || player.isSpectator()
 					|| ResourceBreaks.preventsCombat(player) || player.getInventory().getSelectedSlot() != edge.slot || !handles(player.getMainHandItem())) return;
-			state(player).input(player, edge.press);
+			var stack = player.getMainHandItem();
+			if (((Weapons.Weapon) stack.getItem()).allowed(player, stack)) state(player).input(player, edge.press);
 		}));
 		NeoForge.EVENT_BUS.addListener((AttackEntityEvent event) -> {
-			if (handles(event.getEntity().getMainHandItem())) event.setCanceled(true);
+			var stack = event.getEntity().getMainHandItem();
+			if (handles(stack) || stack.getItem() instanceof Weapons.Weapon weapon && !weapon.allowed(event.getEntity(), stack)) {
+				event.setCanceled(true);
+			}
 		});
 		NeoForge.EVENT_BUS.addListener((PlayerTickEvent.Post event) -> {
 			if (!(event.getEntity() instanceof ServerPlayer player)) return;
@@ -127,7 +131,8 @@ final class Combo {
 
 	private boolean bound(ServerPlayer player) {
 		return level == player.level() && arm == player.getMainArm() && source == player.getMainHandItem()
-				&& slot == player.getInventory().getSelectedSlot() && !source.isEmpty();
+				&& slot == player.getInventory().getSelectedSlot() && !source.isEmpty()
+				&& source.getItem() instanceof Weapons.Weapon weapon && weapon.allowed(player, source);
 	}
 
 	private static Combo state(ServerPlayer player) {

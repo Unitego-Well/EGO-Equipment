@@ -1,7 +1,12 @@
 package org.unitego.egoequipment;
 
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.NbtOps;
 import net.minecraft.resources.Identifier;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.ai.attributes.AttributeInstance;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.CustomData;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.phys.AABB;
@@ -9,18 +14,67 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.common.NeoForge;
 import org.junit.jupiter.api.Test;
+import org.unitego.seedoflight.api.combat.EquipmentComponents;
+import org.unitego.seedoflight.api.virtue.VirtueRequirements;
+import org.unitego.seedoflight.api.virtue.VirtueType;
 import org.unitego.seedoflight.api.containment.GatherBlueprintsEvent;
 import org.unitego.seedoflight.api.containment.WorkRisk.Channel;
 import org.unitego.seedoflight.api.hitbox.BoxSize;
 import org.unitego.seedoflight.api.transform.LcTransform;
 import org.unitego.seedoflight.api.volume.util.SdfQueryUtil;
 
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class EquipmentTest {
+	@Test void allWeaponRequirementsRoundTripAndRespectRatingsAndStackOverrides() {
+		var items = BuiltInRegistries.ITEM;
+		var player = mock(ServerPlayer.class);
+		var stack = mock(ItemStack.class);
+		var points = new EnumMap<VirtueType, AttributeInstance>(VirtueType.class);
+		for (var type : VirtueType.values()) {
+			var value = new AttributeInstance(type.attribute(), ignored -> {});
+			points.put(type, value);
+			when(player.getAttribute(type.attribute())).thenReturn(value);
+		}
+		int restricted = 0;
+		for (var item : items) {
+			if (!(item instanceof Weapons.Weapon weapon)) continue;
+			var encoded = VirtueRequirements.CODEC.encodeStart(NbtOps.INSTANCE, weapon.requirements).getOrThrow();
+			assertEquals(weapon.requirements, VirtueRequirements.CODEC.parse(NbtOps.INSTANCE, encoded).getOrThrow());
+			if (!weapon.allowed(player, stack)) restricted++;
+		}
+		assertEquals(43, restricted);
+		var magic = (Weapons.Weapon) items.getValue(Identifier.parse("lobecorp:magic_bullet_weapon"));
+		points.get(VirtueType.TEMPERANCE).setBaseValue(44);
+		assertFalse(magic.allowed(player, stack));
+		points.get(VirtueType.TEMPERANCE).setBaseValue(45);
+		assertTrue(magic.allowed(player, stack));
+		var mimicry = (Weapons.Weapon) items.getValue(Identifier.parse("lobecorp:mimicry_weapon"));
+		points.get(VirtueType.FORTITUDE).setBaseValue(85);
+		assertFalse(mimicry.allowed(player, stack));
+		points.values().forEach(value -> value.setBaseValue(85));
+		assertTrue(mimicry.allowed(player, stack));
+		var twilight = (Weapons.Weapon) items.getValue(Identifier.parse("lobecorp:twilight_weapon"));
+		points.values().forEach(value -> value.setBaseValue(110));
+		assertFalse(twilight.allowed(player, stack));
+		when(player.isCreative()).thenReturn(true);
+		assertTrue(twilight.allowed(player, stack));
+		when(player.isCreative()).thenReturn(false);
+		points.values().forEach(value -> value.setBaseValue(111));
+		assertTrue(twilight.allowed(player, stack));
+		var override = VirtueRequirements.builder().atMost(VirtueRequirements.Target.JUSTICE,
+				VirtueRequirements.Scale.EFFECTIVE_VALUE, 100).build();
+		var encoded = VirtueRequirements.CODEC.encodeStart(NbtOps.INSTANCE, override).getOrThrow();
+		when(stack.get(EquipmentComponents.REQUIREMENTS.get())).thenReturn(CustomData.of(encoded.asCompound().orElseThrow()));
+		assertFalse(twilight.allowed(player, stack));
+	}
+
 	@Test void originalsAndMirrorsUseThePhysicalHandForEveryCombo() {
 		for (var action : Combo.Motion.values()) {
 			var right = new WeaponMotion(1, 0, 1, Optional.of(action), false, false).sample(action.begin);

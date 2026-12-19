@@ -5,6 +5,7 @@ import com.geckolib.animatable.client.GeoRenderProvider;
 import com.geckolib.animatable.instance.AnimatableInstanceCache;
 import com.geckolib.animatable.manager.AnimatableManager;
 import com.geckolib.util.GeckoLibUtil;
+import net.minecraft.nbt.NbtOps;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.DamageTypeTags;
@@ -31,6 +32,9 @@ import org.unitego.seedoflight.api.combat.ResourceBreaks;
 import org.unitego.seedoflight.api.combat.CombatShields;
 import org.unitego.seedoflight.api.combat.EquipmentDamageEvent;
 import org.unitego.seedoflight.api.combat.EquipmentComponents;
+import org.unitego.seedoflight.api.virtue.VirtueRequirements;
+import org.unitego.seedoflight.api.virtue.VirtueRequirements.Scale;
+import org.unitego.seedoflight.api.virtue.VirtueRequirements.Target;
 
 import java.util.function.Consumer;
 
@@ -42,75 +46,144 @@ final class Weapons {
 	static void init(IEventBus bus) {
 		Skills.init(bus);
 		EquipmentEffects.init(bus);
-		weapon("soda", 0.667, 0.667, 3, Skills.flight(7, PHYSICS));
-		weapon("penitence", 6, 1.6, 3, AttackPattern.WHITE);
-		weapon("detonating_baton", 1, 1.6, 2);
-		weapon("wingbeat", 6, 1.6, 3);
-		weapon("comprehension_teth", 6, 1.6, 3, AttackPattern.BLACK);
-		weapon("comprehension_he", 6, 1.6, 3, AttackPattern.BLACK);
-		weapon("fourth_match_flame", 25, 5, 3, Skills.flight(12, PHYSICS));
-		weapon("solitude", 2.5, 0.667, 3, Skills.flight(7, SPIRIT));
-		weapon("beak", 2.5, 0.667, 3, Skills.flight(7, PHYSICS));
-		weapon("today_is_expression", 2.5, 0.667, 3, Skills.flight(7, EROSION));
-		weapon("tough", 3, 0.667, 3, Skills.flight(7, SPIRIT));
-		weapon("engulfing_dream", 1.5, 1, 3, Skills.flight(8, SPIRIT), AttackPattern.BURST);
-		weapon("cherry_blossoms", 1.5, 1, 3, Skills.flight(5, SPIRIT), AttackPattern.BURST);
-		weapon("red_eyes", 8, 1.6, 3);
-		weapon("red_eyes_tachi", 8, 1.6, 3, AttackPattern.HUNTING);
-		weapon("horn", 7, 1.2, 4);
-		weapon("wrist_cutter", 2.5, 2.4, 2, AttackPattern.WHITE);
-		weapon("regret", 15, 1.15, 5);
-		weapon("fragments_from_somewhere", 7, 1.2, 4, AttackPattern.BLACK);
-		weapon("lantern", 15, 1.15, 5, AttackPattern.BLACK);
-		weapon("so_cute", 5, 4, 2);
-		weapon("standard_training_ego", 6, 1.6, 3, AttackPattern.WHITE);
-		weapon("screaming_wedge", 12, 2, 3, AttackPattern.WHITE);
-		weapon("harmony", 40, 5, 3, Skills.flight(12, SPIRIT));
-		weapon("laetitia", 5.5, 1, 3, Skills.flight(12, EROSION));
-		weapon("syrinx", 3, 0.5, 3, Skills.flight(10, SPIRIT));
-		weapon("grinder_mk4", 1.5, 1.67, 4, AttackPattern.GRINDER);
-		weapon("our_galaxy", 11, 2, 8, AttackPattern.BLACK);
-		weapon("life_for_a_daredevil", 8, 1.33, 4, Skills.DAREDEVIL, AttackPattern.PALE);
-		weapon("gaze", 3, 2.9, 4, AttackPattern.GAZE);
-		weapon("pleasure", 2.5, 1.67, 5, AttackPattern.PLEASURE);
-		weapon("bear_paws", 7, 4, 2);
-		weapon("sanguine_desire", 6, 1, 2);
-		weapon("logging", 17, 1.15, 5);
-		weapon("frost_splinter", 7, 1.2, 4, AttackPattern.FROST);
-		weapon("christmas", 12, 1.6, 3, AttackPattern.WHITE);
-		weapon("harvest", 8, 1.2, 4, AttackPattern.BLACK);
-		weapon("hornet", 7.5, 1, 3, Skills.flight(12, PHYSICS));
-		weapon("faint_aroma", 15, 2, 3, AttackPattern.WHITE);
-		weapon("exuviae", 42.5, 5, 3, Skills.flight(12, PHYSICS));
-		weapon("hypocrisy", 15, 2, 3);
-		weapon("in_the_name_of_love_and_hate", 6.5, 0.83, 3, Skills.LOVE, AttackPattern.LOVE);
-		weapon("crimson_scar", 12, 1.53, 3, AttackPattern.CRIMSON);
-		weapon("cobalt_scar", 15, 1.83, 3, AttackPattern.COBALT);
-		weapon("solemn_lament_black", 2, 0.5, 3, Skills.BLACK);
-		weapon("solemn_lament_white", 2, 0.5, 3, Skills.WHITE);
-		weapon("magic_bullet", 21, 2.33, 3, Skills.MAGIC);
-		weapon("black_swan", 6, 1.63, 3, AttackPattern.DOUBLE);
-		weapon("ecstasy", 3, 0.83, 10, AttackPattern.WHITE);
-		weapon("the_sword_sharpened_with_tears", 10.5, 1.33, 4, AttackPattern.TEARS);
-		weapon("feather_of_honor", 4.5, 0.5, 3, Skills.flight(15, SPIRIT));
-		weapon("discord", 9, 1.33, 5, AttackPattern.DISCORD);
-		weapon("moonlight", 9, 1.17, 3, AttackPattern.MOONLIGHT);
-		weapon("amita", 3.5, 2.33, 3, AttackPattern.TRIPLE);
-		weapon("lamp", 24, 1.15, 5, AttackPattern.BLACK);
-		weapon("green_stem", 12, 1.2, 4, AttackPattern.BLACK);
-		weapon("spore", 12, 1.2, 4, AttackPattern.WHITE);
-		weapon("heaven", 10, 1.2, 4);
-		weapon("diffraction", 16, 1.6, 3, AttackPattern.WHITE);
-		weapon("mimicry", 12, 1.7, 4, Skills.GUARD, AttackPattern.MIMICRY);
-		weapon("justitia", 3, 2, 4, AttackPattern.JUSTITIA);
-		weapon("paradise_lost", 24, 2, 3, Skills.SPIKE, AttackPattern.PARADISE);
-		weapon("twilight", 14, 2, 6, AttackPattern.TWILIGHT);
-		weapon("gold_rush", 5.5, 1.5, 2, AttackPattern.GOLD);
-		weapon("smile", 13, 1.5, 5, AttackPattern.SMILE);
-		weapon("censored", 9, 1.5, 3, AttackPattern.CENSORED);
-		weapon("sound_of_a_star", 9, 1.67, 3, Skills.STAR, AttackPattern.STAR);
-		weapon("pink", 22, 2, 3, Skills.flight(35, PHYSICS));
-		weapon("adoration", 33, 3.47, 3, Skills.flight(15, PHYSICS), AttackPattern.ADORATION);
+		weapon("soda", "zayin", 0.667, 0.667, 3, Skills.flight(7, PHYSICS),
+				VirtueRequirements.NONE);
+		weapon("penitence", "zayin", 6, 1.6, 3, AttackPattern.WHITE,
+				VirtueRequirements.NONE);
+		weapon("detonating_baton", "zayin", 1, 1.6, 2,
+				VirtueRequirements.NONE);
+		weapon("wingbeat", "zayin", 6, 1.6, 3,
+				VirtueRequirements.NONE);
+		weapon("comprehension_teth", "teth", 6, 1.6, 3, AttackPattern.BLACK,
+				VirtueRequirements.NONE);
+		weapon("comprehension_he", "he", 6, 1.6, 3, AttackPattern.BLACK,
+				VirtueRequirements.NONE);
+		weapon("fourth_match_flame", "teth", 25, 5, 3, Skills.flight(12, PHYSICS),
+				VirtueRequirements.NONE);
+		weapon("solitude", "teth", 2.5, 0.667, 3, Skills.flight(7, SPIRIT),
+				VirtueRequirements.NONE);
+		weapon("beak", "teth", 2.5, 0.667, 3, Skills.flight(7, PHYSICS),
+				VirtueRequirements.NONE);
+		weapon("today_is_expression", "teth", 2.5, 0.667, 3, Skills.flight(7, EROSION),
+				VirtueRequirements.NONE);
+		weapon("tough", "teth", 3, 0.667, 3, Skills.flight(7, SPIRIT),
+				VirtueRequirements.NONE);
+		weapon("engulfing_dream", "teth", 1.5, 1, 3, Skills.flight(8, SPIRIT), AttackPattern.BURST,
+				VirtueRequirements.NONE);
+		weapon("cherry_blossoms", "teth", 1.5, 1, 3, Skills.flight(5, SPIRIT), AttackPattern.BURST,
+				VirtueRequirements.NONE);
+		weapon("red_eyes", "teth", 8, 1.6, 3,
+				VirtueRequirements.NONE);
+		weapon("red_eyes_tachi", "teth", 8, 1.6, 3, AttackPattern.HUNTING,
+				VirtueRequirements.NONE);
+		weapon("horn", "teth", 7, 1.2, 4,
+				VirtueRequirements.NONE);
+		weapon("wrist_cutter", "teth", 2.5, 2.4, 2, AttackPattern.WHITE,
+				VirtueRequirements.NONE);
+		weapon("regret", "teth", 15, 1.15, 5,
+				VirtueRequirements.NONE);
+		weapon("fragments_from_somewhere", "teth", 7, 1.2, 4, AttackPattern.BLACK,
+				VirtueRequirements.NONE);
+		weapon("lantern", "teth", 15, 1.15, 5, AttackPattern.BLACK,
+				VirtueRequirements.NONE);
+		weapon("so_cute", "teth", 5, 4, 2,
+				VirtueRequirements.NONE);
+		weapon("standard_training_ego", "teth", 6, 1.6, 3, AttackPattern.WHITE,
+				VirtueRequirements.NONE);
+		weapon("screaming_wedge", "he", 12, 2, 3, AttackPattern.WHITE,
+				VirtueRequirements.fromLegacy(0, 2, 0, 0, 0));
+		weapon("harmony", "he", 40, 5, 3, Skills.flight(12, SPIRIT),
+				VirtueRequirements.fromLegacy(2, 0, 0, 0, 2));
+		weapon("laetitia", "he", 5.5, 1, 3, Skills.flight(12, EROSION),
+				VirtueRequirements.fromLegacy(0, 0, 2, 0, 0));
+		weapon("syrinx", "he", 3, 0.5, 3, Skills.flight(10, SPIRIT),
+				VirtueRequirements.fromLegacy(0, 0, 3, 0, 0));
+		weapon("grinder_mk4", "he", 1.5, 1.67, 4, AttackPattern.GRINDER,
+				VirtueRequirements.fromLegacy(2, 0, 0, 0, 0));
+		weapon("our_galaxy", "he", 11, 2, 8, AttackPattern.BLACK,
+				VirtueRequirements.fromLegacy(0, 2, 0, 0, 2));
+		weapon("life_for_a_daredevil", "he", 8, 1.33, 4, Skills.DAREDEVIL, AttackPattern.PALE,
+				VirtueRequirements.fromLegacy(0, 0, 0, 2, 0));
+		weapon("gaze", "he", 3, 2.9, 4, AttackPattern.GAZE,
+				VirtueRequirements.fromLegacy(0, 2, 2, 0, 0));
+		weapon("pleasure", "he", 2.5, 1.67, 5, AttackPattern.PLEASURE,
+				VirtueRequirements.fromLegacy(0, 0, 3, 0, 0));
+		weapon("bear_paws", "he", 7, 4, 2,
+				VirtueRequirements.fromLegacy(2, 0, 0, 0, 0));
+		weapon("sanguine_desire", "he", 6, 1, 2,
+				VirtueRequirements.NONE);
+		weapon("logging", "he", 17, 1.15, 5,
+				VirtueRequirements.fromLegacy(0, 0, 2, 0, 0));
+		weapon("frost_splinter", "he", 7, 1.2, 4, AttackPattern.FROST,
+				VirtueRequirements.NONE);
+		weapon("christmas", "he", 12, 1.6, 3, AttackPattern.WHITE,
+				VirtueRequirements.NONE);
+		weapon("harvest", "he", 8, 1.2, 4, AttackPattern.BLACK,
+				VirtueRequirements.NONE);
+		weapon("hornet", "waw", 7.5, 1, 3, Skills.flight(12, PHYSICS),
+				VirtueRequirements.fromLegacy(3, 0, 0, 0, 0));
+		weapon("faint_aroma", "waw", 15, 2, 3, AttackPattern.WHITE,
+				VirtueRequirements.fromLegacy(0, 3, 0, 0, 0));
+		weapon("exuviae", "waw", 42.5, 5, 3, Skills.flight(12, PHYSICS),
+				VirtueRequirements.fromLegacy(0, 0, 0, 0, 4));
+		weapon("hypocrisy", "waw", 15, 2, 3,
+				VirtueRequirements.fromLegacy(0, 3, 0, 0, 0));
+		weapon("in_the_name_of_love_and_hate", "waw", 6.5, 0.83, 3, Skills.LOVE, AttackPattern.LOVE,
+				VirtueRequirements.fromLegacy(3, 0, 0, 3, 4));
+		weapon("crimson_scar", "waw", 12, 1.53, 3, AttackPattern.CRIMSON,
+				VirtueRequirements.fromLegacy(3, 0, 0, 3, 3));
+		weapon("cobalt_scar", "waw", 15, 1.83, 3, AttackPattern.COBALT,
+				VirtueRequirements.fromLegacy(3, 0, 3, 0, 2));
+		weapon("solemn_lament_black", "waw", 2, 0.5, 3, Skills.BLACK,
+				VirtueRequirements.fromLegacy(0, 0, 0, 3, 0));
+		weapon("solemn_lament_white", "waw", 2, 0.5, 3, Skills.WHITE,
+				VirtueRequirements.fromLegacy(0, 0, 0, 3, 0));
+		weapon("magic_bullet", "waw", 21, 2.33, 3, Skills.MAGIC,
+				VirtueRequirements.fromLegacy(0, 0, 3, 0, 0));
+		weapon("black_swan", "waw", 6, 1.63, 3, AttackPattern.DOUBLE,
+				VirtueRequirements.fromLegacy(0, 3, 0, 0, 0));
+		weapon("ecstasy", "waw", 3, 0.83, 10, AttackPattern.WHITE,
+				VirtueRequirements.fromLegacy(2, 0, 0, 0, 2));
+		weapon("the_sword_sharpened_with_tears", "waw", 10.5, 1.33, 4, AttackPattern.TEARS,
+				VirtueRequirements.fromLegacy(0, 0, 0, 0, 4));
+		weapon("feather_of_honor", "waw", 4.5, 0.5, 3, Skills.flight(15, SPIRIT),
+				VirtueRequirements.fromLegacy(3, 0, 0, 0, 0));
+		weapon("discord", "waw", 9, 1.33, 5, AttackPattern.DISCORD,
+				VirtueRequirements.fromLegacy(0, 0, 3, 0, 3));
+		weapon("moonlight", "waw", 9, 1.17, 3, AttackPattern.MOONLIGHT,
+				VirtueRequirements.fromLegacy(3, 0, 0, 0, 4));
+		weapon("amita", "waw", 3.5, 2.33, 3, AttackPattern.TRIPLE,
+				VirtueRequirements.fromLegacy(0, 0, 3, 0, 3));
+		weapon("lamp", "waw", 24, 1.15, 5, AttackPattern.BLACK,
+				VirtueRequirements.fromLegacy(3, 3, 0, 0, 0));
+		weapon("green_stem", "waw", 12, 1.2, 4, AttackPattern.BLACK,
+				VirtueRequirements.fromLegacy(0, 0, 3, 0, 0));
+		weapon("spore", "waw", 12, 1.2, 4, AttackPattern.WHITE,
+				VirtueRequirements.fromLegacy(0, 0, 2, 0, 2));
+		weapon("heaven", "waw", 10, 1.2, 4,
+				VirtueRequirements.fromLegacy(0, 0, 0, 0, 3));
+		weapon("diffraction", "waw", 16, 1.6, 3, AttackPattern.WHITE,
+				VirtueRequirements.fromLegacy(0, 3, 0, 0, 0));
+		weapon("mimicry", "aleph", 12, 1.7, 4, Skills.GUARD, AttackPattern.MIMICRY,
+				VirtueRequirements.fromLegacy(5, 0, 0, 0, 5));
+		weapon("justitia", "aleph", 3, 2, 4, AttackPattern.JUSTITIA,
+				VirtueRequirements.fromLegacy(0, 0, 0, 5, 5));
+		weapon("paradise_lost", "aleph", 24, 2, 3, Skills.SPIKE, AttackPattern.PARADISE,
+				VirtueRequirements.fromLegacy(5, 5, 5, 5, 0));
+		weapon("twilight", "aleph", 14, 2, 6, AttackPattern.TWILIGHT,
+				twilight());
+		weapon("gold_rush", "aleph", 5.5, 1.5, 2, AttackPattern.GOLD,
+				VirtueRequirements.fromLegacy(5, 0, 0, 0, 5));
+		weapon("smile", "aleph", 13, 1.5, 5, AttackPattern.SMILE,
+				VirtueRequirements.fromLegacy(0, 0, 5, 0, 5));
+		weapon("censored", "aleph", 9, 1.5, 3, AttackPattern.CENSORED,
+				VirtueRequirements.fromLegacy(5, 0, 0, 0, 5));
+		weapon("sound_of_a_star", "aleph", 9, 1.67, 3, Skills.STAR, AttackPattern.STAR,
+				VirtueRequirements.fromLegacy(0, 5, 5, 0, 5));
+		weapon("pink", "aleph", 22, 2, 3, Skills.flight(35, PHYSICS),
+				VirtueRequirements.fromLegacy(0, 5, 0, 0, 5));
+		weapon("adoration", "aleph", 33, 3.47, 3, Skills.flight(15, PHYSICS), AttackPattern.ADORATION,
+				VirtueRequirements.fromLegacy(0, 0, 5, 0, 5));
 		ITEMS.register(bus);
 		bus.addListener((BuildCreativeModeTabContentsEvent event) -> {
 			if (event.getTabKey() == CreativeModeTabs.COMBAT) {
@@ -130,6 +203,10 @@ final class Weapons {
 		}
 		if (event.isCanceled() || !source.is(DamageTypes.PLAYER_ATTACK) || !(source.getDirectEntity() instanceof ServerPlayer owner)) return;
 		var stack = owner.getMainHandItem();
+		if (stack.getItem() instanceof Weapon weapon && !weapon.allowed(owner, stack)) {
+			event.setCanceled(true);
+			return;
+		}
 		if (stack.getItem() instanceof Weapon weapon && !Combo.handles(stack)) {
 			var base = EquipmentDamageEvent.apply(owner, stack, event.getAmount());
 			var plan = weapon.pattern.roll(owner, base);
@@ -138,26 +215,39 @@ final class Weapons {
 		}
 	}
 
-	private static void weapon(String name, double damage, double speed, double reach) {
-		weapon(name, damage, speed, reach, null, AttackPattern.NORMAL);
+	private static void weapon(String name, String danger, double damage, double speed, double reach,
+	                           VirtueRequirements requirements) {
+		weapon(name, danger, damage, speed, reach, null, AttackPattern.NORMAL, requirements);
 	}
 
-	private static void weapon(String name, double damage, double speed, double reach, AttackPattern pattern) {
-		weapon(name, damage, speed, reach, null, pattern);
+	private static void weapon(String name, String danger, double damage, double speed, double reach, AttackPattern pattern,
+	                           VirtueRequirements requirements) {
+		weapon(name, danger, damage, speed, reach, null, pattern, requirements);
 	}
 
-	private static void weapon(String name, double damage, double speed, double reach, Skills.Action skill) {
+	private static void weapon(String name, String danger, double damage, double speed, double reach, Skills.Action skill,
+	                           VirtueRequirements requirements) {
 		var pattern = switch (skill.channel()) {
 			case PHYSICS -> AttackPattern.NORMAL;
 			case EROSION -> AttackPattern.BLACK;
 			case SPIRIT -> AttackPattern.WHITE;
 			case THE_SOUL -> AttackPattern.PALE;
 		};
-		weapon(name, damage, speed, reach, skill, pattern);
+		weapon(name, danger, damage, speed, reach, skill, pattern, requirements);
 	}
 
-	private static void weapon(String name, double damage, double speed, double reach, Skills.Action skill, AttackPattern pattern) {
-		ITEMS.registerItem(name + "_weapon", properties -> new Weapon(properties, damage, speed, reach, skill, pattern));
+	private static void weapon(String name, String danger, double damage, double speed, double reach, Skills.Action skill, AttackPattern pattern,
+	                           VirtueRequirements requirements) {
+		ITEMS.registerItem(name + "_weapon", properties -> new Weapon(properties.component(EquipmentComponents.DANGER_LEVEL.get(), danger),
+				damage, speed, reach, skill, pattern, requirements));
+	}
+
+	private static VirtueRequirements twilight() {
+		return VirtueRequirements.builder()
+				.atLeast(Target.FORTITUDE, Scale.EFFECTIVE_VALUE, 111)
+				.atLeast(Target.PRUDENCE, Scale.EFFECTIVE_VALUE, 111)
+				.atLeast(Target.TEMPERANCE, Scale.EFFECTIVE_VALUE, 111)
+				.atLeast(Target.JUSTICE, Scale.EFFECTIVE_VALUE, 111).build();
 	}
 
 	static final class Weapon extends Item implements GeoItem {
@@ -172,9 +262,22 @@ final class Weapons {
 		final double speed;
 		final double reach;
 		private final int cooldown;
+		final VirtueRequirements requirements;
 
-		Weapon(Properties properties, double damage, double speed, double reach, Skills.Action skill, AttackPattern pattern) {
+		VirtueRequirements requirements(ItemStack stack) {
+			var data = stack.get(EquipmentComponents.REQUIREMENTS.get());
+			return data == null ? requirements : VirtueRequirements.CODEC.parse(NbtOps.INSTANCE, data.copyTag())
+					.result().orElse(requirements);
+		}
+
+		boolean allowed(Player player, ItemStack stack) {
+			return requirements(stack).canUse(player);
+		}
+
+		Weapon(Properties properties, double damage, double speed, double reach, Skills.Action skill, AttackPattern pattern,
+		       VirtueRequirements requirements) {
 			super(properties.stacksTo(1).fireResistant().attributes(modifiers(damage, speed, reach)));
+			this.requirements = requirements;
 			this.skill = skill;
 			this.pattern = pattern;
 			this.damage = (float) damage;
@@ -186,7 +289,7 @@ final class Weapons {
 		@Override public InteractionResult use(Level level, Player player, InteractionHand hand) {
 			if (skill == null || hand != InteractionHand.MAIN_HAND && !skill.dual()) return InteractionResult.PASS;
 			var stack = player.getItemInHand(hand);
-			if (player.isSpectator() || ResourceBreaks.preventsCombat(player) || player.getCooldowns().isOnCooldown(stack)) return InteractionResult.FAIL;
+			if (!allowed(player, stack) || player.isSpectator() || ResourceBreaks.preventsCombat(player) || player.getCooldowns().isOnCooldown(stack)) return InteractionResult.FAIL;
 			if (skill == Skills.LOVE) {
 				if (player instanceof ServerPlayer actor && !Combo.special(actor)) return InteractionResult.FAIL;
 			} else if (skill.windup() > 0) {
@@ -203,7 +306,7 @@ final class Weapons {
 		@Override public int getUseDuration(ItemStack stack, LivingEntity entity) { return skill == Skills.GUARD ? 20 : 72000; }
 		@Override public boolean releaseUsing(ItemStack stack, Level level, LivingEntity entity, int remaining) {
 			if (skill == null || skill == Skills.GUARD || !(entity instanceof ServerPlayer actor) || !actor.isAlive()
-					|| actor.isSpectator() || ResourceBreaks.preventsCombat(actor) || actor.getCooldowns().isOnCooldown(stack) || actor.getItemInHand(actor.getUsedItemHand()) != stack
+					|| !allowed(actor, stack) || actor.isSpectator() || ResourceBreaks.preventsCombat(actor) || actor.getCooldowns().isOnCooldown(stack) || actor.getItemInHand(actor.getUsedItemHand()) != stack
 					|| getUseDuration(stack, entity) - remaining < skill.windup()) return false;
 			cast(actor, stack);
 			return true;

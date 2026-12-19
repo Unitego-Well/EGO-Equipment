@@ -8,6 +8,10 @@ Mod ID `ego_equipment`。Minecraft 26.1.2、NeoForge 26.1.2.130、JDK 25。依�
 
 独立模式提供 69 件武器的基础属性、63 套整甲的装备槽与属性，以及 `EquipmentDamageEvent` 伤害扩展点。已安装异想体提供者时通过 `GatherBlueprintsEvent` 提供研发蓝图。没有收容模块时仍能注册物品。
 
+## 武器使用要求
+
+69 件武器沿用旧危险等级，43 件设有四德要求。评级按实际四德点计算，综合评级由四项评级合成。物品栈携带有效的 `lobecorp:virtue_requirements` 时优先采用栈上的条件。鼠标提示用红色显示未满足项，创造模式可直接使用。普通攻击、主动技能、蓄力释放和连段均在服务端检查。
+
 ## 可选特效
 
 切割显示使用光之种的可选 Photon 适配器。资源包可提供 `assets/ego_equipment/fx/slash.fx` 和 `assets/ego_equipment/fx/heavy_slash.fx`。不附送测试特效，缺少后端或资源时继续显示轮廓。表现不参与服务端命中结算。

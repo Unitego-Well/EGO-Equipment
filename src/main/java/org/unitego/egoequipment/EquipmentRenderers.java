@@ -25,6 +25,7 @@ import net.neoforged.neoforge.client.event.RenderHandEvent;
 import net.neoforged.neoforge.client.network.ClientPacketDistributor;
 import net.neoforged.neoforge.client.network.event.RegisterClientPayloadHandlersEvent;
 import net.neoforged.neoforge.client.renderstate.RegisterRenderStateModifiersEvent;
+import net.neoforged.neoforge.event.entity.player.ItemTooltipEvent;
 import org.unitego.seedoflight.api.client.CutRenderer;
 import org.unitego.seedoflight.api.client.FirstPersonHands;
 import org.unitego.seedoflight.api.client.GeoAssets;
@@ -73,6 +74,13 @@ public final class EquipmentRenderers {
 		if (ModList.get().isLoaded("lobecorp")) return;
 		event.register(Slash.TYPE, (slash, context) -> CutRenderer.show(Slash.Visual.ARC, slash.placement(),
 				slash.heavy() ? ParticleTypes.CRIT : ParticleTypes.END_ROD, slash.heavy() ? HEAVY_SLASH : SLASH));
+	}
+
+	@SubscribeEvent public static void tooltip(ItemTooltipEvent event) {
+		var stack = event.getItemStack();
+		if (stack.getItem() instanceof Weapons.Weapon weapon && !event.getToolTip().isEmpty()) {
+			weapon.requirements(stack).addToTooltip(event.getToolTip()::add, event.getEntity(), false);
+		}
 	}
 
 	@SubscribeEvent public static void attack(InputEvent.InteractionKeyMappingTriggered event) {

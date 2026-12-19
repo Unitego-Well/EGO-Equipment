@@ -13,6 +13,7 @@ public final class EgoEquipment {
 		if (!ModList.get().isLoaded("lobecorp")) {
 			ArmorSuits.init(bus);
 			NeoForge.EVENT_BUS.addListener(ArmorSuits::equip);
+			NeoForge.EVENT_BUS.addListener(WeaponClips::register);
 			Weapons.init(bus);
 		}
 		NeoForge.EVENT_BUS.addListener(EgoEquipment::blueprints);

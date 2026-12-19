@@ -60,6 +60,7 @@ final class Combo {
 	private long guardUntil;
 	private boolean counter;
 	private Motion motion;
+	private WeaponClips.Library clips;
 	private boolean recovering;
 	private boolean held;
 	private long bufferedUntil;
@@ -198,7 +199,7 @@ final class Combo {
 	private static void clear(ServerPlayer player) {
 		var state = player.removeData(STATE);
 		if (state == null) return;
-		if (state.swingUntil == 0) player.removeData(VISUAL);
+		if (player.getExistingDataOrNull(VISUAL) != null) player.removeData(VISUAL);
 		slow(player, false);
 		if (state.guardUntil > 0 && player.getUseItem() == state.source) player.stopUsingItem();
 	}
@@ -308,6 +309,7 @@ final class Combo {
 	}
 
 	private void begin(ServerPlayer player, Motion next) {
+		clips = WeaponClips.server(level);
 		motion = next;
 		recovering = false;
 		continuation = null;
@@ -389,7 +391,7 @@ final class Combo {
 			double scale = player.getScale();
 			var root = new LcTransform(player.position(), new Quaternionf().rotationY((float) Math.toRadians(-player.yBodyRot)),
 					new Vec3(scale, scale, scale));
-			sweep = track.sweep((now - started) * rate, root);
+			sweep = track.sweep((now - started) * rate, root, clips);
 			bounds = sweep.bounds();
 		}
 		var relations = CombatRelations.get(level.getServer());

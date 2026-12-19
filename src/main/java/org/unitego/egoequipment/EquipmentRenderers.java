@@ -21,6 +21,7 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.ModList;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
+import net.neoforged.neoforge.client.event.AddClientReloadListenersEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.ComputeFovModifierEvent;
 import net.neoforged.neoforge.client.event.EntityRenderersEvent;
@@ -49,6 +50,10 @@ public final class EquipmentRenderers {
 	private static ItemStack held;
 	private static int slot;
 	private static FirstPersonHands hands;
+
+	@SubscribeEvent public static void reload(AddClientReloadListenersEvent event) {
+		if (!ModList.get().isLoaded("lobecorp")) event.addListener(WeaponClips.ID, WeaponClips.CLIENT);
+	}
 
 	@SubscribeEvent public static void register(EntityRenderersEvent.RegisterRenderers event) {
 		if (ModList.get().isLoaded("lobecorp")) return;

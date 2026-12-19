@@ -5,12 +5,15 @@ import net.minecraft.core.Holder;
 import net.minecraft.core.component.DataComponentMap;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.ReloadableServerResources;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.HumanoidArm;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
@@ -30,6 +33,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.unitego.seedoflight.api.combat.CombatRelations;
 import org.unitego.seedoflight.api.control.Stun;
+import org.unitego.seedoflight.api.transform.LcTransform;
 
 import java.util.Set;
 import java.util.function.Supplier;
@@ -43,6 +47,7 @@ class MeleeControlTest {
 	private final Inventory inventory = mock(Inventory.class);
 	private final ItemCooldowns cooldowns = mock(ItemCooldowns.class);
 	private final AttachmentHolder data = new AttachmentHolder() {};
+	private final WeaponClips clips = new WeaponClips();
 	private final AttributeInstance speed = new AttributeInstance(Attributes.MOVEMENT_SPEED, ignored -> {});
 	private long now = 100;
 	private ItemStack stack = ItemStack.EMPTY;
@@ -50,6 +55,11 @@ class MeleeControlTest {
 	@BeforeEach void setup() {
 		bind(Combo.STATE);
 		bind(Combo.VISUAL);
+		var server = mock(MinecraftServer.class);
+		var managers = mock(ReloadableServerResources.class);
+		when(level.getServer()).thenReturn(server);
+		when(server.getServerResources()).thenReturn(new MinecraftServer.ReloadableResources(null, managers));
+		when(managers.getListener(WeaponClips.KEY)).thenReturn(clips);
 		when(level.getGameTime()).thenAnswer(call -> now);
 		when(player.level()).thenReturn(level);
 		when(player.getInventory()).thenReturn(inventory);
@@ -272,6 +282,52 @@ class MeleeControlTest {
 			assertEquals(0.3, speed.getValue(), 1e-9);
 			edge(167, true);
 			assertEquals(Combo.Motion.RETURN, visual().action().orElseThrow());
+		}
+	}
+
+	@Test void staffRecoveryBlendsTheLastPoseAndGripUntilTheRoundedDeadline() {
+		var weapon = equip("in_the_name_of_love_and_hate");
+		when(player.getAttributeValue(Attributes.ATTACK_SPEED)).thenReturn(weapon.speed * 1.5);
+		try (var geo = mockStatic(GeoItem.class); var skills = mockStatic(Skills.class)) {
+			edge(100, true);
+			var track = visual();
+			now = 110;
+			var last = track.frame(player, 0);
+			assertEquals(track.sample(10 * track.speed()), last);
+			now = 111;
+			var middle = track.frame(player, 0.5F);
+			var halfRotation = last.pose().rotationAngles("right_arm").scale(0.5);
+			assertEquals(0, halfRotation.distanceTo(middle.pose().rotationAngles("right_arm")), 1e-8);
+			assertEquals(LcTransform.identity().interpolate(last.grip(), 0.5), middle.grip());
+			now = 113;
+			assertNull(track.frame(player, 0));
+			tick(113);
+			assertFalse(data.hasData(Combo.VISUAL));
+			tick(123);
+			cleared();
+			verify(player, times(1)).removeData(Combo.VISUAL);
+		}
+	}
+
+	@Test void serverReloadOnlyMovesTheNextStrikesHitbox() {
+		equip("mimicry");
+		try (var geo = mockStatic(GeoItem.class); var packets = mockStatic(PacketDistributor.class);
+		     var relations = mockStatic(CombatRelations.class)) {
+			edge(100, true);
+			edge(101, false);
+			var before = visual().sweep(6, LcTransform.identity()).bounds();
+			WeaponMotionTest.reload(clips, WeaponMotionTest.override("light_attack_1"));
+			tick(107);
+			verify(level).getEntitiesOfClass(LivingEntity.class, before);
+			tick(111);
+			tick(118);
+			cleared();
+			edge(119, true);
+			edge(120, false);
+			var after = visual().sweep(6, LcTransform.identity(), clips.current()).bounds();
+			assertFalse(before.intersects(after));
+			tick(126);
+			verify(level).getEntitiesOfClass(LivingEntity.class, after);
 		}
 	}
 

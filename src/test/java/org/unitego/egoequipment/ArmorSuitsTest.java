@@ -257,12 +257,12 @@ class ArmorSuitsTest {
 		var custom = CurioAttributeModifiers.builder()
 				.addModifier(Attributes.ARMOR, new AttributeModifier(bonus, 2, ADD_VALUE))
 				.addModifier(CombatAttributes.SPIRIT, new AttributeModifier(bonus, 0.125, ADD_VALUE)).build();
-		CuriosDataComponents.updateCurioAttributeModifiers(stack, custom);
+		CuriosDataComponents.updateCurioAttributeModifiers(stack, previous -> custom);
 		equip(stack);
 		tick();
 		assertArmor(8, 2, 0.025);
 		assertColors(0.2, 0.625, 0.5, 1);
-		CuriosDataComponents.updateCurioAttributeModifiers(stack, CurioAttributeModifiers.EMPTY);
+		CuriosDataComponents.updateCurioAttributeModifiers(stack, previous -> CurioAttributeModifiers.EMPTY);
 		tick();
 		assertArmor(20, 10, 0.225);
 		assertColors(0.2, 0.5, 0.5, 1);

@@ -1,6 +1,7 @@
 package org.unitego.egoequipment;
 
 import com.geckolib.animatable.GeoItem;
+import java.util.Optional;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -41,6 +42,8 @@ import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
 import net.minecraft.world.item.ItemCooldowns;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.BlocksAttacks;
 import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.item.component.ItemAttributeModifiers;
 import net.minecraft.world.level.block.Blocks;
@@ -61,6 +64,8 @@ import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.event.tick.LevelTickEvent;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentMatchers;
@@ -99,6 +104,16 @@ class MeleeControlTest {
 	private final AttributeInstance speed = new AttributeInstance(Attributes.MOVEMENT_SPEED, ignored -> {});
 	private long now = 100;
 	private ItemStack stack = ItemStack.EMPTY;
+
+	@BeforeAll static void bindTestComponents() {
+		Items.SHIELD.builtInRegistryHolder().bindComponents(DataComponentMap.builder().set(DataComponents.BLOCKS_ATTACKS,
+				new BlocksAttacks(0.25F, 1, List.of(new BlocksAttacks.DamageReduction(90, Optional.empty(), 0, 1)),
+						new BlocksAttacks.ItemDamageFunction(3, 1, 1), Optional.empty(), Optional.empty(), Optional.empty())).build());
+	}
+
+	@AfterAll static void releaseTestComponents() {
+		Items.SHIELD.builtInRegistryHolder().bindComponents(null);
+	}
 
 	@BeforeEach void setup() {
 		bind(Combo.STATE);

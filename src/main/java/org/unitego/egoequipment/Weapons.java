@@ -225,7 +225,7 @@ final class Weapons {
 			// 杖击始终为物理伤害，拟态的倍率与装备加成已经在出招时计入。
 			if (weapon.pattern() == AttackPattern.MIMICRY && stack.hasNonDefault(EquipmentComponents.CHANNELS.get())) {
 				var plan = weapon.pattern().roll(owner, stack, event.getAmount());
-				CombatShields.setResolved(event, plan.resolve(event.getEntity(), owner));
+				plan.prepare(event.getEntity(), owner).applyTo(event);
 			}
 			return;
 		}

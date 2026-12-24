@@ -167,6 +167,7 @@ class PeriodicDamageTest {
 	private void attack(String name) {
 		var event = incoming(name);
 		assertFalse(event.isCanceled());
+		NeoForge.EVENT_BUS.post(new LivingDamageEvent.Pre(target, event.getContainer()));
 		NeoForge.EVENT_BUS.post(new LivingDamageEvent.Post(target, event.getContainer()));
 	}
 
@@ -317,6 +318,8 @@ class PeriodicDamageTest {
 		when(target.getData(CombatAttachments.SHIELDS)).thenReturn(pools);
 		var blocked = incoming("gaze");
 		assertEquals(0, blocked.getAmount());
+		verify(target, never()).removeEffect(effect);
+		NeoForge.EVENT_BUS.post(new LivingDamageEvent.Pre(target, blocked.getContainer()));
 		verify(target).removeEffect(effect);
 		NeoForge.EVENT_BUS.post(new LivingDamageEvent.Post(target, blocked.getContainer()));
 		levelTick(3);

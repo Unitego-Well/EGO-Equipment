@@ -141,6 +141,7 @@ class WeaponChannelTest {
 
 	private void finish(LivingIncomingDamageEvent event) {
 		assertFalse(event.isCanceled());
+		NeoForge.EVENT_BUS.post(new LivingDamageEvent.Pre(target, event.getContainer()));
 		NeoForge.EVENT_BUS.post(new LivingDamageEvent.Post(target, event.getContainer()));
 	}
 
@@ -207,14 +208,16 @@ class WeaponChannelTest {
 		when(target.getAttributeValue(CombatAttributes.SOUL)).thenReturn(1D);
 		var incoming = hit();
 		assertEquals(4, incoming.getAmount());
+		assertFalse(target.getPersistentData().contains("containment:rationality"));
+		assertFalse(target.getPersistentData().contains("containment:soul"));
+		finish(incoming);
 		assertEquals(16, target.getPersistentData().getFloatOr("containment:rationality", -1));
 		assertEquals(16, target.getPersistentData().getFloatOr("containment:soul", -1));
-		finish(incoming);
-		try (var combat = mockStatic(CombatResources.class)) {
+		try (var combat = mockStatic(CombatResources.class, RETURNS_MOCKS)) {
 			tick();
 			tick();
 			tick();
-			combat.verify(() -> CombatResources.resolve(target, owner, Map.of(PHYSICS, 4F, SPIRIT, 4F, THE_SOUL, 4F)), times(2));
+			combat.verify(() -> CombatResources.prepare(target, owner, Map.of(PHYSICS, 4F, SPIRIT, 4F, THE_SOUL, 4F)), times(2));
 		}
 	}
 
@@ -226,6 +229,7 @@ class WeaponChannelTest {
 		var canceled = hit();
 		canceled.setCanceled(true);
 		tick();
+		assertFalse(target.getPersistentData().contains("containment:rationality"));
 		verify(target, never()).addEffect(any(MobEffectInstance.class));
 		var valid = hit();
 		assertEquals(0, valid.getAmount());
@@ -251,14 +255,13 @@ class WeaponChannelTest {
 	@Test void simultaneousColorsKeepTheFullAmountAndSurviveMutationBetweenHits() {
 		stack = weapon("amita");
 		stack.set(EquipmentComponents.CHANNELS.get(), legacy("SIMULTANEOUS", "THE_SOUL", "SPIRIT", "THE_SOUL"));
-		try (var combat = mockStatic(CombatResources.class)) {
-			combat.when(() -> CombatResources.resolve(target, owner, Map.of(THE_SOUL, 4F, SPIRIT, 4F))).thenReturn(4F, 0F);
+		try (var combat = mockStatic(CombatResources.class, RETURNS_MOCKS)) {
 			finish(hit());
 			stack.set(EquipmentComponents.CHANNELS.get(), legacy("FIXED", "EROSION"));
 			tick();
 			tick();
 			tick();
-			combat.verify(() -> CombatResources.resolve(target, owner, Map.of(THE_SOUL, 4F, SPIRIT, 4F)), times(3));
+			combat.verify(() -> CombatResources.prepare(target, owner, Map.of(THE_SOUL, 4F, SPIRIT, 4F)), times(3));
 			verify(random, never()).nextInt(anyInt());
 		}
 	}
@@ -267,20 +270,18 @@ class WeaponChannelTest {
 		stack = weapon("amita");
 		stack.set(EquipmentComponents.CHANNELS.get(), legacy("RANDOM", "PHYSICS", "EROSION"));
 		when(random.nextInt(2)).thenReturn(1, 0);
-		try (var combat = mockStatic(CombatResources.class)) {
-			combat.when(() -> CombatResources.resolve(target, owner, Map.of(EROSION, 4F))).thenReturn(4F, 0F);
-			combat.when(() -> CombatResources.resolve(target, owner, Map.of(PHYSICS, 4F))).thenReturn(4F);
+		try (var combat = mockStatic(CombatResources.class, RETURNS_MOCKS)) {
 			finish(hit());
 			tick();
 			tick();
 			verify(random).nextInt(2);
-			combat.verify(() -> CombatResources.resolve(target, owner, Map.of(EROSION, 4F)), times(3));
+			combat.verify(() -> CombatResources.prepare(target, owner, Map.of(EROSION, 4F)), times(3));
 			finish(hit());
 			stack = stack.copy();
 			tick();
 			tick();
 			verify(random, times(2)).nextInt(2);
-			combat.verify(() -> CombatResources.resolve(target, owner, Map.of(PHYSICS, 4F)));
+			combat.verify(() -> CombatResources.prepare(target, owner, Map.of(PHYSICS, 4F)));
 		}
 	}
 
@@ -337,7 +338,7 @@ class WeaponChannelTest {
 		when(second.getBoundingBox()).thenReturn(new AABB(-1, -1, 2, 1, 1, 3));
 		doReturn(List.of(target), List.of(second), List.of(second), List.of(target), List.of(second), List.of(second))
 				.when(level).getEntitiesOfClass(eq(LivingEntity.class), any(), any());
-		try (var combat = mockStatic(CombatResources.class)) {
+		try (var combat = mockStatic(CombatResources.class, RETURNS_MOCKS)) {
 			for (var name : List.of("engulfing_dream", "cherry_blossoms")) {
 				stack = weapon(name);
 				var action = ((Weapons.Weapon) stack.getItem()).skill;
@@ -345,8 +346,8 @@ class WeaponChannelTest {
 				stack.set(EquipmentComponents.CHANNELS.get(), legacy("FIXED", "PHYSICS"));
 				stack = ItemStack.EMPTY;
 				tick();
-				combat.verify(() -> CombatResources.resolve(target, owner, Map.of(SPIRIT, 1.5F)));
-				combat.verify(() -> CombatResources.resolve(second, owner, Map.of(SPIRIT, 1.5F)), times(2));
+				combat.verify(() -> CombatResources.prepare(target, owner, Map.of(SPIRIT, 1.5F)));
+				combat.verify(() -> CombatResources.prepare(second, owner, Map.of(SPIRIT, 1.5F)), times(2));
 				combat.clearInvocations();
 				tick();
 				combat.verifyNoInteractions();
@@ -359,11 +360,11 @@ class WeaponChannelTest {
 		stack = weapon("solemn_lament_white");
 		var other = weapon("solemn_lament_black");
 		other.set(EquipmentComponents.CHANNELS.get(), legacy("SIMULTANEOUS", "PHYSICS", "THE_SOUL"));
-		try (var combat = mockStatic(CombatResources.class)) {
+		try (var combat = mockStatic(CombatResources.class, RETURNS_MOCKS)) {
 			Skills.cast(owner, other, Skills.BLACK, 7);
 			other.set(EquipmentComponents.CHANNELS.get(), legacy("FIXED", "EROSION"));
 			tick();
-			combat.verify(() -> CombatResources.resolve(target, owner, Map.of(PHYSICS, 7F, THE_SOUL, 7F)));
+			combat.verify(() -> CombatResources.prepare(target, owner, Map.of(PHYSICS, 7F, THE_SOUL, 7F)));
 		}
 	}
 
@@ -423,15 +424,15 @@ class WeaponChannelTest {
 		var damage = new AttributeInstance(Attributes.ATTACK_DAMAGE, ignored -> {});
 		damage.setBaseValue(6);
 		when(owner.getAttribute(Attributes.ATTACK_DAMAGE)).thenReturn(damage);
-		try (var combat = mockStatic(CombatResources.class)) {
+		try (var combat = mockStatic(CombatResources.class, RETURNS_MOCKS)) {
 			Skills.stars(owner, stack, true);
 			verify(random, times(3)).nextInt(2);
 			stack.set(key, legacy("SIMULTANEOUS", "SPIRIT", "THE_SOUL", "EROSION"));
 			Skills.stars(owner, stack, false);
 			tick();
-			combat.verify(() -> CombatResources.resolve(target, owner, Map.of(EROSION, 6F)), times(2));
-			combat.verify(() -> CombatResources.resolve(target, owner, Map.of(SPIRIT, 6F)));
-			combat.verify(() -> CombatResources.resolve(target, owner, Map.of(THE_SOUL, 6F)));
+			combat.verify(() -> CombatResources.prepare(target, owner, Map.of(EROSION, 6F)), times(2));
+			combat.verify(() -> CombatResources.prepare(target, owner, Map.of(SPIRIT, 6F)));
+			combat.verify(() -> CombatResources.prepare(target, owner, Map.of(THE_SOUL, 6F)));
 		}
 	}
 }

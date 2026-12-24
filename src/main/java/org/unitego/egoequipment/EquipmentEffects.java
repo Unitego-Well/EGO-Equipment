@@ -28,11 +28,11 @@ import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredRegister;
 import net.neoforged.neoforge.registries.NeoForgeRegistries;
+import org.unitego.seedoflight.api.combat.CombatHit;
 import org.unitego.seedoflight.api.combat.ResourceBreaks;
 import org.unitego.seedoflight.api.combat.CombatRelations;
 import org.unitego.seedoflight.api.combat.CombatAttributes;
 import org.unitego.seedoflight.api.combat.CombatResources;
-import org.unitego.seedoflight.api.combat.CombatShields;
 import org.unitego.seedoflight.api.combat.ResourceDamageEvent;
 import org.unitego.seedoflight.api.containment.WorkRisk.Channel;
 
@@ -72,7 +72,6 @@ final class EquipmentEffects {
 			.addAttributeModifier(Attributes.MOVEMENT_SPEED, id("ego_smile"), 0.003, ADD_VALUE)
 			.addAttributeModifier(Attributes.ATTACK_SPEED, id("ego_smile"), 0.03, ADD_VALUE)
 			.addAttributeModifier(NeoForgeMod.SWIM_SPEED, id("ego_smile"), 0.03, ADD_VALUE));
-	private static final ScopedValue<ResourceLoss> RESOLVING = ScopedValue.newInstance();
 	private final ArrayDeque<FirstHit> pending = new ArrayDeque<>();
 	private final ArrayDeque<Chain> chains = new ArrayDeque<>();
 
@@ -93,9 +92,6 @@ final class EquipmentEffects {
 		NeoForge.EVENT_BUS.addListener(EquipmentEffects::hurt);
 		NeoForge.EVENT_BUS.addListener(EquipmentEffects::daily);
 		NeoForge.EVENT_BUS.addListener((ResourceDamageEvent.Loss event) -> {
-			if (RESOLVING.isBound() && RESOLVING.get().target == event.target() && event.amount() > 0) {
-				RESOLVING.get().lost = true;
-			}
 			if (event.target().isAlive() && holding(event.target(), AttackPattern.CENSORED)) {
 				CombatResources.restore(event.target(), event.resource(), event.amount() * 0.4F);
 			}
@@ -144,29 +140,16 @@ final class EquipmentEffects {
 		owner.addEffect(new MobEffectInstance(COST, 2400, 0, false, false, false));
 	}
 
-	// 光之种在 resolve 内同步报告实际扣减，返还资源前记录，嵌套结算各自计数。
-	private static final class ResourceLoss {
-		private final LivingEntity target;
-		private boolean lost;
-
-		ResourceLoss(LivingEntity target) { this.target = target; }
-
-		float resolve(ServerPlayer owner, AttackPattern.Plan plan) {
-			return ScopedValue.where(RESOLVING, this).call(() -> plan.resolve(target, owner));
-		}
-	}
-
 	private record FirstHit(LivingIncomingDamageEvent incoming, ServerPlayer owner, ItemStack stack,
-	                        AttackPattern pattern, AttackPattern.Plan plan, boolean resourceLoss, long next) {}
+	                        AttackPattern pattern, AttackPattern.Plan plan, CombatHit damage, long next) {}
 
 	static void firstHit(LivingIncomingDamageEvent event, ServerPlayer owner, ItemStack stack,
 	                     AttackPattern pattern, AttackPattern.Plan plan) {
-		var loss = new ResourceLoss(event.getEntity());
-		float amount = loss.resolve(owner, plan);
-		CombatShields.setResolved(event, amount);
+		var damage = plan.prepare(event.getEntity(), owner);
+		damage.applyTo(event);
 		// 全吸收也可能收到 Post，仍需和同一来源的外层攻击分开配对。
 		var level = owner.level();
-		level.getData(QUEUE).pending.addFirst(new FirstHit(event, owner, stack, pattern, plan, loss.lost, level.getGameTime() + 1));
+		level.getData(QUEUE).pending.addFirst(new FirstHit(event, owner, stack, pattern, plan, damage, level.getGameTime() + 1));
 	}
 
 	private void finish(LivingDamageEvent.Post event) {
@@ -176,7 +159,9 @@ final class EquipmentEffects {
 			if (hit.incoming.getSource() != event.getSource() || hit.incoming.getEntity() != event.getEntity()) continue;
 			iterator.remove();
 			if (hit.incoming.isCanceled()) continue;
-			if (event.getHealthDamage() > 0 || hit.resourceLoss) accept(hit);
+			if (event.getHealthDamage() > 0 || hit.damage.lostResource()) {
+				accept(hit);
+			}
 			return;
 		}
 	}
@@ -192,12 +177,11 @@ final class EquipmentEffects {
 
 	static void projectile(ServerPlayer owner, LivingEntity target, ItemStack stack, AttackPattern.Plan plan,
 	                       Supplier<DamageSource> source) {
-		var loss = new ResourceLoss(target);
-		float amount = loss.resolve(owner, plan);
+		var damage = plan.prepare(target, owner);
 		float before = target.getHealth();
-		boolean hurt = amount > 0 && CombatShields.hurtResolved(owner.level(), target, source.get(), amount);
-		if (target.isAlive() && (loss.lost || hurt && target.getHealth() < before)
-				&& stack.getItem() instanceof Weapons.Weapon weapon) {
+		boolean hurt = damage.hurt(owner.level(), source);
+		boolean lost = damage.lostResource() || hurt && target.getHealth() < before;
+		if (lost && target.isAlive() && stack.getItem() instanceof Weapons.Weapon weapon) {
 			contact(owner, target, weapon.pattern);
 		}
 	}
@@ -240,11 +224,12 @@ final class EquipmentEffects {
 					|| actor.getMainHandItem() != source || source.isEmpty()
 					|| !(level.getEntity(target) instanceof LivingEntity victim)
 					|| !Combo.validTarget(actor, victim, CombatRelations.get(level.getServer()))) return false;
-			float amount = CombatResources.resolve(victim, actor, AttackPattern.Plan.amounts(channels, amounts.get(index++)));
-			if (amount > 0) {
+
+			var hit = CombatResources.prepare(victim, actor, AttackPattern.Plan.amounts(channels, amounts.get(index++)));
+			hit.hurt(level, () -> {
 				var damage = level.registryAccess().lookupOrThrow(Registries.DAMAGE_TYPE).getOrThrow(REPEAT);
-				CombatShields.hurtResolved(level, victim, new DamageSource(damage, actor, actor), amount);
-			}
+				return new DamageSource(damage, actor, actor);
+			});
 			next++;
 			return index < amounts.size() && victim.isAlive();
 		}
@@ -254,11 +239,8 @@ final class EquipmentEffects {
 		if (!(event.getLevel() instanceof ServerLevel level)) return;
 		var state = level.getExistingDataOrNull(QUEUE);
 		if (state == null) return;
-		// 原版无敌帧可能在纯资源扣减后跳过 Post。刻末只接收未取消的实损，其余入伤记录直接释放。
-		for (int pending = state.pending.size(); pending > 0; pending--) {
-			var hit = state.pending.removeLast();
-			if (hit.resourceLoss && !hit.incoming.isCanceled()) state.accept(hit);
-		}
+		// 未进入 Post 的入伤没有后续段，取消和无敌帧拒绝的记录在刻末释放。
+		state.pending.clear();
 		for (int pending = state.chains.size(); pending > 0; pending--) {
 			var chain = state.chains.removeFirst();
 			if (chain.tick(level)) state.chains.addLast(chain);

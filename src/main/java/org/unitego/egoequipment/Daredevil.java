@@ -126,9 +126,8 @@ enum Daredevil {
 		var plan = weapon.pattern.roll(player, source, amount);
 		float soul = CombatResources.balance(target, Resource.SOUL);
 		float shield = CombatShields.remaining(target, Channel.THE_SOUL);
-		float health = plan.resolve(target, player);
-		boolean hurt = health > 0 && CombatShields.hurtResolved(player.level(), target,
-				player.damageSources().source(SOUL_COMPENSATION, player, player), health);
+		boolean hurt = plan.prepare(target, player).hurt(player.level(),
+				player.damageSources().source(SOUL_COMPENSATION, player, player));
 		return hurt || CombatResources.balance(target, Resource.SOUL) != soul
 				|| CombatShields.remaining(target, Channel.THE_SOUL) < shield;
 	}

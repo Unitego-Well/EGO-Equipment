@@ -10,12 +10,16 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Holder;
+import net.minecraft.core.Registry;
+import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.component.DataComponentMap;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.protocol.game.ClientboundSetHeldSlotPacket;
 import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.ReloadableServerResources;
 import net.minecraft.server.level.ServerLevel;
@@ -28,6 +32,7 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.damagesource.DamageSources;
+import net.minecraft.world.damagesource.DamageType;
 import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.EntityType;
@@ -58,6 +63,7 @@ import net.neoforged.neoforge.client.network.ClientPacketDistributor;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.common.damagesource.DamageContainer;
 import net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent;
+import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
 import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
@@ -259,6 +265,13 @@ class MeleeControlTest {
 		when(target.isAlive()).thenReturn(true);
 		doReturn(EntityType.COW).when(target).getType();
 		when(target.level()).thenReturn(level);
+		var access = mock(RegistryAccess.class);
+		Registry<DamageType> types = mock();
+		Holder.Reference<DamageType> repeated = mock();
+		when(repeated.value()).thenReturn(new DamageType("player_skill_physics", 0));
+		when(level.registryAccess()).thenReturn(access);
+		when(access.lookupOrThrow(Registries.DAMAGE_TYPE)).thenReturn(types);
+		when(types.getOrThrow(ResourceKey.create(Registries.DAMAGE_TYPE, Identifier.parse("lobecorp:player_skill_physics")))).thenReturn(repeated);
 		when(target.getPersistentData()).thenReturn(balances);
 		when(target.getMainHandItem()).thenReturn(ItemStack.EMPTY);
 		when(target.getAttribute(CombatAttributes.DAMAGE_TAKEN)).thenReturn(taken);
@@ -269,7 +282,11 @@ class MeleeControlTest {
 		try (var relations = mockStatic(CombatRelations.class)) {
 			var ledger = mock(CombatRelations.class);
 			relations.when(() -> CombatRelations.get(server)).thenReturn(ledger);
-			assertEquals(0, melee(target, playerAttack(), 4));
+			var event = NeoForge.EVENT_BUS.post(new LivingIncomingDamageEvent(target, new DamageContainer(playerAttack(), 4)));
+			assertFalse(event.isCanceled());
+			assertEquals(0, event.getAmount());
+			NeoForge.EVENT_BUS.post(new LivingDamageEvent.Pre(target, event.getContainer()));
+			NeoForge.EVENT_BUS.post(new LivingDamageEvent.Post(target, event.getContainer()));
 			assertEquals(18, balances.getFloatOr("containment:rationality", -1));
 			taken.setBaseValue(1.5);
 			now++;
@@ -1033,6 +1050,7 @@ class MeleeControlTest {
 	}
 
 	private LivingEntity bladeTarget() {
+		when(player.damageSources()).thenReturn(mock(DamageSources.class, RETURNS_MOCKS));
 		var target = mock(LivingEntity.class);
 		when(target.getUUID()).thenReturn(UUID.randomUUID());
 		when(target.level()).thenReturn(level);

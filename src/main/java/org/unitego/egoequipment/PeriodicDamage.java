@@ -19,7 +19,6 @@ import net.neoforged.neoforge.event.tick.EntityTickEvent;
 import org.jspecify.annotations.Nullable;
 import org.unitego.seedoflight.api.combat.CombatRelations;
 import org.unitego.seedoflight.api.combat.CombatResources;
-import org.unitego.seedoflight.api.combat.CombatShields;
 import org.unitego.seedoflight.api.containment.WorkRisk.Channel;
 
 import java.util.LinkedHashMap;
@@ -145,15 +144,16 @@ final class PeriodicDamage {
 					|| CombatRelations.get(level.getServer()).allied(actor.getUUID(), target.getUUID()))) return;
 			if (actor instanceof ServerPlayer player && target instanceof ServerPlayer other
 					&& !player.canHarmPlayer(other)) return;
-			float amount = CombatResources.resolve(target, actor, Map.of(kind.channel, DAMAGE));
-			if (amount <= 0 || !target.isAlive()) return;
+			if (!target.isAlive()) return;
+
+			var hit = CombatResources.prepare(target, actor, Map.of(kind.channel, DAMAGE));
 			var type = level.registryAccess().lookupOrThrow(Registries.DAMAGE_TYPE).getOrThrow(kind.damageType);
 			var damage = new DamageSource(type, actor, actor) {
 				@Override public boolean is(TagKey<DamageType> tag) {
 					return tag.equals(CONTINUOUS_TAG) || tag.equals(DamageTypeTags.BYPASSES_COOLDOWN) || super.is(tag);
 				}
 			};
-			CombatShields.hurtResolved(level, target, damage, amount);
+			hit.hurt(level, damage);
 		}
 
 		static @Nullable Effect read(Kind kind, CompoundTag entry) {

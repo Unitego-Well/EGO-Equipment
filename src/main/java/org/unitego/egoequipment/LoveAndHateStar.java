@@ -25,7 +25,6 @@ import net.neoforged.neoforge.registries.DeferredRegister;
 import org.unitego.seedoflight.api.combat.ResourceBreaks;
 import org.unitego.seedoflight.api.combat.CombatRelations;
 import org.unitego.seedoflight.api.combat.CombatResources;
-import org.unitego.seedoflight.api.combat.CombatShields;
 import org.unitego.seedoflight.api.combat.ResourceDamageEvent.Resource;
 import org.unitego.seedoflight.api.containment.WorkRisk.Channel;
 
@@ -124,8 +123,8 @@ final class LoveAndHateStar extends Projectile implements ItemSupplier {
 				continue;
 			}
 
-			float amount = CombatResources.resolve(target, owner, Map.of(channel, damage));
-			if (amount > 0) CombatShields.hurtResolved(level, target, damageSources().thrown(this, owner), amount);
+			CombatResources.prepare(target, owner, Map.of(channel, damage))
+					.hurt(level, damageSources().thrown(this, owner));
 			discard();
 			return;
 		}

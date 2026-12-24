@@ -25,6 +25,10 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.common.damagesource.DamageContainer;
+import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
+import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -71,6 +75,12 @@ class SkillFlightTest {
 	}
 
 	private LivingEntity target(double distance, LivingEntity entity) {
+		when(entity.hurtServer(eq(level), eq(damage), anyFloat())).thenAnswer(call -> {
+			var container = new DamageContainer(damage, call.<Float>getArgument(2));
+			if (NeoForge.EVENT_BUS.post(new LivingIncomingDamageEvent(entity, container)).isCanceled()) return false;
+			NeoForge.EVENT_BUS.post(new LivingDamageEvent.Pre(entity, container));
+			return true;
+		});
 		when(entity.getMainHandItem()).thenReturn(ItemStack.EMPTY);
 		when(entity.isAlive()).thenReturn(true);
 		when(entity.isAttackable()).thenReturn(true);
@@ -193,12 +203,12 @@ class SkillFlightTest {
 		when(level.clip(any())).thenReturn(miss);
 		var plan = new AttackPattern.Plan(List.of(Channel.SPIRIT), 8, List.of(9F, 11F));
 		var flight = new Skills.Flight(owner, Skills.STAR, plan, ItemStack.EMPTY, Vec3.ZERO, forward);
-		try (var combat = mockStatic(CombatResources.class)) {
+		try (var combat = mockStatic(CombatResources.class, RETURNS_MOCKS)) {
 			assertTrue(flight.advance(level, relations));
 			assertTrue(flight.advance(level, relations));
 			for (var victim : List.of(attacker, hostile, enemy)) {
 				for (float value : List.of(8F, 9F, 11F)) {
-					combat.verify(() -> CombatResources.resolve(victim, actor, Map.of(Channel.SPIRIT, value)));
+					combat.verify(() -> CombatResources.prepare(victim, actor, Map.of(Channel.SPIRIT, value)));
 				}
 			}
 			combat.verifyNoMoreInteractions();

@@ -143,6 +143,7 @@ class ParadiseSpikeTest {
 	}
 
 	private LivingEntity enemy(double x, double z) {
+		when(owner.damageSources()).thenReturn(mock(DamageSources.class, RETURNS_MOCKS));
 		var target = mock(LivingEntity.class);
 		when(target.level()).thenReturn(level);
 		when(target.getUUID()).thenReturn(UUID.randomUUID());

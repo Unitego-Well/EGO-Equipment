@@ -4,6 +4,7 @@ import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.CustomData;
+import org.unitego.seedoflight.api.combat.CombatHit;
 import org.unitego.seedoflight.api.combat.CombatResources;
 import org.unitego.seedoflight.api.combat.EquipmentComponents;
 import org.unitego.seedoflight.api.combat.ResourceDamageEvent.Resource;
@@ -61,7 +62,7 @@ enum AttackPattern {
 
 		int hits() { return channels.size() * (1 + later.size()); }
 		Map<Channel, Float> amounts() { return amounts(channels, first); }
-		float resolve(LivingEntity target, LivingEntity owner) { return CombatResources.resolve(target, owner, amounts()); }
+		CombatHit prepare(LivingEntity target, LivingEntity owner) { return CombatResources.prepare(target, owner, amounts()); }
 
 		static Map<Channel, Float> amounts(List<Channel> channels, float amount) {
 			if (channels.size() == 1) return Map.of(channels.getFirst(), amount);
